@@ -1,0 +1,98 @@
+name: Cloud Infrastructure CI/CD
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Checkout
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      # 2. Security Scan (Checkov)
+      - name: Run Checkov Scan
+        uses: bridgecrewio/checkov-action@master
+        with:
+          directory: .
+          soft_fail: false
+
+      # 3. AWS OIDC
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::583067667495:role/github-to-aws-ocid
+          aws-region: eu-central-1
+
+      # 4. Setup Terraform
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      # --------------------------------------------------
+      # 5. Bootstrap Terraform
+      # --------------------------------------------------
+      - name: Terraform Bootstrap Init
+        working-directory: ./bootstrap
+        run: terraform init
+
+      - name: Terraform Bootstrap Apply
+        working-directory: ./bootstrap
+        run: terraform apply -auto-approve
+
+      # --------------------------------------------------
+      # 6. Infrastructure Terraform
+      # --------------------------------------------------
+      - name: Terraform Infrastructure Init
+        working-directory: ./Infrastucture
+        run: terraform init
+
+      - name: Terraform Infrastructure Apply
+        working-directory: ./Infrastucture
+        run: |
+          terraform apply -auto-approve
+
+          echo "INSTANCE_IP=$(terraform output -raw ec2_public_ip)" >> $GITHUB_ENV
+
+      # --------------------------------------------------
+      # 7. SSH Setup
+      # --------------------------------------------------
+      - name: Setup SSH Key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H ${{ env.INSTANCE_IP }} >> ~/.ssh/known_hosts
+
+      # --------------------------------------------------
+      # 8. Generate Inventory
+      # --------------------------------------------------
+      - name: Generate Inventory
+        run: |
+          echo "[web]" > inventory.ini
+          echo "${{ env.INSTANCE_IP }} ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/id_ed25519" >> inventory.ini
+
+      # --------------------------------------------------
+      # 9. Install Ansible
+      # --------------------------------------------------
+      - name: Install Ansible
+        run: |
+          sudo apt update
+          sudo apt install -y ansible
+
+      # --------------------------------------------------
+      # 10. Run Ansible Playbooks
+      # --------------------------------------------------
+      - name: Run Ansible Playbooks
+        run: |
+          for file in ansible/playbooks/*.yml; do
+            echo "Running $file"
+            ansible-playbook -i inventory.ini "$file"
+          done

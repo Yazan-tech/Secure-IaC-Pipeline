@@ -1,0 +1,13 @@
+- name: Install PHP
+  hosts: webserver
+  become: true
+  tasks:
+    - name: Install PHP and common extensions
+      apt:
+        name:
+          - php-fpm
+          - php-mysql
+          - php-cli
+          - php-common
+        state: present
+        update_cache: yes

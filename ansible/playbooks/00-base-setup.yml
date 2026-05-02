@@ -1,0 +1,8 @@
+- name: Base Setup
+  hosts: web
+  become: true
+
+  tasks:
+    - name: Update system
+      apt:
+        update_cache: yes

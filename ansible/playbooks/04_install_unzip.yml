@@ -1,0 +1,8 @@
+- name: Install Unzip
+  hosts: webserver
+  become: true
+  tasks:
+    - name: Ensure Unzip is installed
+      apt:
+        name: unzip
+        state: present

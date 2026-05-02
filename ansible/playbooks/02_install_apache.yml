@@ -1,0 +1,31 @@
+- name: Install and Configure Apache2
+  hosts: webserver
+  become: true
+  tasks:
+    # 1. تحديث المستودعات وتثبيت أباتشي
+    - name: Install Apache2
+      apt:
+        name: apache2
+        state: present
+        update_cache: yes
+
+    # 2. التأكد من تشغيل الخدمة وتفعيلها عند الإقلاع
+    - name: Ensure Apache is started and enabled
+      service:
+        name: apache2
+        state: started
+        enabled: yes
+
+    # 3. فتح بورت 80 في جدار الحماية الداخلي (UFW) للسيرفر
+    # ملاحظة: تأكد أيضاً أن الـ Security Group في AWS تسمح ببورت 80
+    - name: Allow HTTP traffic on port 80
+      ufw:
+        rule: allow
+        port: '80'
+        proto: tcp
+
+    # (اختياري) حذف Nginx إذا كان موجوداً لتجنب التعارض
+    - name: Remove Nginx to avoid port 80 conflict
+      apt:
+        name: nginx
+        state: absent

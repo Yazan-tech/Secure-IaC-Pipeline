@@ -1,0 +1,9 @@
+- name: Install Git
+  hosts: webserver
+  become: true
+  tasks:
+    - name: Ensure Git is installed
+      apt:
+        name: git
+        state: present
+        update_cache: yes
