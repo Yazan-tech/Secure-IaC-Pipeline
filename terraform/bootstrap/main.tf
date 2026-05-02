@@ -199,3 +199,68 @@ resource "aws_dynamodb_table" "terraform_locks" {
     Environment = "Bootstrap"
   }
 }
+# ---------------------------------------------------------------------------------------------------------------------
+# 1. MONITORING & NOTIFICATIONS (SNS)
+# ---------------------------------------------------------------------------------------------------------------------
+
+# SNS Topic to receive notifications for S3 bucket events
+resource "aws_sns_topic" "s3_event_alerts" {
+  name              = "s3-bucket-event-alerts"
+  
+
+}
+
+# Policy allowing S3 service to publish events to the SNS topic
+resource "aws_sns_topic_policy" "s3_sns_policy" {
+  arn = aws_sns_topic.s3_event_alerts.arn
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Principal = {
+          Service = "s3.amazonaws.com"
+        }
+        Action   = "SNS:Publish"
+        Resource = aws_sns_topic.s3_event_alerts.arn
+        Condition = {
+          ArnLike = {
+            "aws:SourceArn" = aws_s3_bucket.terraform_state.arn
+          }
+        }
+      }
+    ]
+  })
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# 2. S3 EVENT NOTIFICATION CONFIGURATION
+# ---------------------------------------------------------------------------------------------------------------------
+
+# Enabling notifications to satisfy CKV2_AWS_62 compliance
+resource "aws_s3_bucket_notification" "state_bucket_notification" {
+  bucket = aws_s3_bucket.terraform_state.id
+
+  topic {
+    topic_arn     = aws_sns_topic.s3_event_alerts.arn
+    events        = ["s3:ObjectCreated:*", "s3:ObjectRemoved:*"]
+    
+    # Optional: Filter to monitor specific directories or file types
+    # filter_prefix = "logs/" 
+  }
+
+  # Ensure policy is attached before S3 attempts to verify the notification destination
+  depends_on = [aws_sns_topic_policy.s3_sns_policy]
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# 3. EMAIL SUBSCRIPTION
+# ---------------------------------------------------------------------------------------------------------------------
+
+# Alerting via email for real-time monitoring
+resource "aws_sns_topic_subscription" "admin_alert_email" {
+  topic_arn = aws_sns_topic.s3_event_alerts.arn
+  protocol  = "email"
+  endpoint  = "your-professional-email@example.com" # Replace with your actual email
+}
