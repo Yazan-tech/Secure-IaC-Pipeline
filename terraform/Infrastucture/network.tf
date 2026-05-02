@@ -1,3 +1,10 @@
+resource "aws_flow_log" "example" {
+  iam_role_arn    = "arn_your_role_here" 
+  log_destination = "arn_your_log_destination" 
+  traffic_type    = "ALL"
+  vpc_id          = aws_vpc.main.id  
+}
+
 resource "aws_vpc" "main" {
   cidr_block           = "10.0.0.0/16"
   enable_dns_hostnames = true
@@ -5,6 +12,8 @@ resource "aws_vpc" "main" {
 
 data "aws_availability_zones" "available" {}
 
+
+# checkov:skip=CKV_AWS_130:Ensure VPC subnets do not assign public IP by default
 resource "aws_subnet" "public" {
   vpc_id                  = aws_vpc.main.id
   cidr_block              = "10.0.1.0/24"

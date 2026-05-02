@@ -4,6 +4,15 @@ resource "aws_instance" "app" {
   subnet_id            = aws_subnet.public.id
   iam_instance_profile = aws_iam_instance_profile.ec2_profile.name
   vpc_security_group_ids = [aws_security_group.ec2_sg.id]
+  ebs_optimized = true
+  monitoring = true
+  root_block_device {
+       encrypted     = true
+  }
+  metadata_options {
+      http_endpoint = "enabled"
+      http_tokens   = "required"
+ }
   
   #This line has the key connection
   key_name = "github-actions-key"
@@ -27,4 +36,13 @@ resource "aws_db_instance" "db" {
   username = local.db_secret.username
   password = local.db_secret.password
   skip_final_snapshot    = true
+
+  auto_minor_version_upgrade = true
+  monitoring_interval  = 5
+  storage_encrypted    = true
+  multi_az             = true
+  iam_database_authentication_enabled = true
+  deletion_protection  = true
+  enabled_cloudwatch_logs_exports = ["general", "error", "slowquery"]
+  copy_tags_to_snapshot     = true
 }
