@@ -1,4 +1,3 @@
-# الماكينة (EC2) مع ربط المفتاح
 resource "aws_instance" "app" {
   ami                  = "ami-0faab6bdbac9486fb" # Ubuntu 24.04
   instance_type        = var.instance_type
@@ -6,13 +5,13 @@ resource "aws_instance" "app" {
   iam_instance_profile = aws_iam_instance_profile.ec2_profile.name
   vpc_security_group_ids = [aws_security_group.ec2_sg.id]
   
-  # هذا السطر هو الذي يربط المفتاح بالماكينة لتستطيع الدخول SSH
+  #This line has the key connection
   key_name = "github-actions-key"
 
   tags = { Name = "AppServer-EC2" }
 }
 
-# قاعدة البيانات (RDS)
+# (RDS)
 resource "aws_db_subnet_group" "rds_sub" {
   name       = "rds-group"
   subnet_ids = [aws_subnet.private_1.id, aws_subnet.private_2.id]
