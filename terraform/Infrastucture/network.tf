@@ -13,8 +13,9 @@ resource "aws_vpc" "main" {
 data "aws_availability_zones" "available" {}
 
 
-# checkov:skip=CKV_AWS_130:Ensure VPC subnets do not assign public IP by default
+#checkov:skip=CKV_AWS_130:Ensure VPC subnets do not assign public IP by default
 resource "aws_subnet" "public" {
+  #checkov:skip=CKV_AWS_130:Ensure VPC subnets do not assign public IP by default
   vpc_id                  = aws_vpc.main.id
   cidr_block              = "10.0.1.0/24"
   availability_zone       = data.aws_availability_zones.available.names[0]

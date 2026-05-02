@@ -1,17 +1,21 @@
 # bootstrap/main.tf
 
 provider "aws" {
-  region = "eu-central-1"
+  region = "eu-central-1" # Primary Region
+}
+
+provider "aws" {
+  alias  = "west"
+  region = "eu-west-1"    # Secondary Region for Disaster Recovery
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 1. ENCRYPTION KEY (KMS)
-# This key secures the S3 bucket, DynamoDB table, and SNS notifications.
+# 1. ENCRYPTION & SECURITY (KMS)
 # ---------------------------------------------------------------------------------------------------------------------
 resource "aws_kms_key" "terraform_kms_key" {
   description             = "KMS key for Terraform state encryption and locking"
   deletion_window_in_days = 10
-  enable_key_rotation     = true # Security best practice
+  enable_key_rotation     = true # Security best practice to rotate keys automatically
 
   tags = {
     Name        = "terraform-state-key"
@@ -25,41 +29,113 @@ resource "aws_kms_alias" "key_alias" {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 2. REMOTE STATE STORAGE (S3 BUCKET)
+# 2. REMOTE STATE STORAGE (S3 BUCKETS)
 # ---------------------------------------------------------------------------------------------------------------------
+
+# Primary S3 Bucket
 resource "aws_s3_bucket" "terraform_state" {
-  bucket        = "my-unique-terraform-state-bucket-2026" # Must be globally unique
-  force_destroy = true 
+  bucket        = "my-unique-terraform-state-bucket-2026"
+  force_destroy = true # Allows deletion of the bucket even if it contains files (Use with caution)
 
   tags = {
     Name        = "Terraform State Storage"
     Environment = "Bootstrap"
   }
 }
+# 1. Dedicated Bucket to store Access Logs
+resource "aws_s3_bucket" "log_bucket" {
+  bucket        = "my-terraform-access-logs-2026"
+  force_destroy = true
 
-# Ownership and Access Control (Modern AWS approach)
-resource "aws_s3_bucket_ownership_controls" "state_bucket_oc" {
-  bucket = aws_s3_bucket.terraform_state.id
-  rule {
-    object_ownership = "BucketOwnerPreferred"
+  tags = {
+    Name        = "S3 Access Logs"
+    Environment = "Bootstrap"
   }
 }
 
-resource "aws_s3_bucket_acl" "state_bucket_acl" {
-  depends_on = [aws_s3_bucket_ownership_controls.state_bucket_oc]
-  bucket     = aws_s3_bucket.terraform_state.id
-  acl        = "private"
+# 2. Ownership Controls for the Log Bucket
+resource "aws_s3_bucket_ownership_controls" "log_bucket_oc" {
+  bucket = aws_s3_bucket.log_bucket.id
+  rule {
+    object_ownership = "BucketOwnerEnforced"
+  }
 }
 
-# Versioning for state recovery
-resource "aws_s3_bucket_versioning" "enabled" {
+# 3. Enable Access Logging for the Primary State Bucket
+resource "aws_s3_bucket_logging" "state_bucket_logging" {
+  # The bucket you want to monitor
+  bucket = aws_s3_bucket.terraform_state.id
+
+  # The bucket where logs will be stored
+  target_bucket = aws_s3_bucket.log_bucket.id
+  target_prefix = "state-bucket-access-logs/"
+}
+
+
+# Replica S3 Bucket (In a different region)
+resource "aws_s3_bucket" "terraform_state_replica" {
+  provider      = aws.west
+  bucket        = "my-unique-terraform-state-bucket-2026-replica"
+  force_destroy = true
+
+  tags = {
+    Name        = "Terraform State Replica"
+    Environment = "Bootstrap"
+  }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# 3. S3 CONFIGURATIONS (MODERN DECOUPLED RESOURCES)
+# ---------------------------------------------------------------------------------------------------------------------
+
+# Enable Versioning (Mandatory for Replication and State Recovery)
+resource "aws_s3_bucket_versioning" "primary" {
   bucket = aws_s3_bucket.terraform_state.id
   versioning_configuration {
     status = "Enabled"
   }
 }
 
-# Server-Side Encryption (SSE) Configuration
+resource "aws_s3_bucket_versioning" "replica" {
+  provider = aws.west
+  bucket   = aws_s3_bucket.terraform_state_replica.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+# Cross-Region Replication Configuration
+resource "aws_s3_bucket_replication_configuration" "state_rep" {
+  # Must wait for versioning to be enabled on both buckets
+  depends_on = [aws_s3_bucket_versioning.primary, aws_s3_bucket_versioning.replica]
+
+  role   = aws_iam_role.replication.arn
+  bucket = aws_s3_bucket.terraform_state.id
+
+  rule {
+    id     = "state-replication-rule"
+    status = "Enabled"
+
+    filter {
+      prefix = "foo" # Replicates objects with this prefix; leave empty for all objects
+    }
+
+    destination {
+      bucket        = aws_s3_bucket.terraform_state_replica.arn
+      storage_class = "STANDARD"
+    }
+  }
+}
+
+# Ownership Controls (Disabling ACLs - Best Practice)
+resource "aws_s3_bucket_ownership_controls" "state_bucket_oc" {
+  bucket = aws_s3_bucket.terraform_state.id
+  rule {
+    object_ownership = "BucketOwnerEnforced"
+  }
+}
+
+# Server-Side Encryption (SSE)
 resource "aws_s3_bucket_server_side_encryption_configuration" "state_crypto" {
   bucket = aws_s3_bucket.terraform_state.id
 
@@ -71,25 +147,17 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "state_crypto" {
   }
 }
 
-# Public Access Block (Security Hardening)
-resource "aws_s3_bucket_public_access_block" "public_block" {
-  bucket                  = aws_s3_bucket.terraform_state.id
-  block_public_acls       = true
-  block_public_policy     = true
-  ignore_public_acls      = true
-  restrict_public_buckets = true
-}
-
-# Lifecycle Management for logs and cost optimization
+# Lifecycle Management for Cost Optimization and Cleanup
 resource "aws_s3_bucket_lifecycle_configuration" "state_lifecycle" {
   bucket = aws_s3_bucket.terraform_state.id
 
   rule {
-    id     = "log-management"
+    id     = "log-management-and-cleanup"
     status = "Enabled"
 
-    filter {
-      prefix = "logs/" 
+    # Automatically clean up failed multipart uploads after 7 days
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
     }
 
     transition {
@@ -104,19 +172,18 @@ resource "aws_s3_bucket_lifecycle_configuration" "state_lifecycle" {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 3. STATE LOCKING (DYNAMODB)
+# 4. STATE LOCKING (DYNAMODB)
 # ---------------------------------------------------------------------------------------------------------------------
 resource "aws_dynamodb_table" "terraform_locks" {
   name         = "terraform-lock-table"
   billing_mode = "PAY_PER_REQUEST"
   hash_key     = "LockID"
 
-  # Disaster Recovery: Point-in-time recovery
+  # Disaster Recovery: Continuous backups
   point_in_time_recovery {
     enabled = true
   }
 
-  # Encryption using our KMS key
   server_side_encryption {
     enabled     = true
     kms_key_arn = aws_kms_key.terraform_kms_key.arn
@@ -132,53 +199,3 @@ resource "aws_dynamodb_table" "terraform_locks" {
     Environment = "Bootstrap"
   }
 }
-
-# ---------------------------------------------------------------------------------------------------------------------
-# 4. MONITORING & ALERTS (SNS)
-# ---------------------------------------------------------------------------------------------------------------------
-resource "aws_sns_topic" "bucket_notifications" {
-  name              = "s3-bucket-logging-notifications"
-  kms_master_key_id = aws_kms_key.terraform_kms_key.id
-}
-
-resource "aws_sns_topic_policy" "default" {
-  arn = aws_sns_topic.bucket_notifications.arn
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Effect = "Allow"
-        Principal = {
-          Service = "s3.amazonaws.com"
-        }
-        Action   = "SNS:Publish"
-        Resource = aws_sns_topic.bucket_notifications.arn
-        Condition = {
-          ArnLike = {
-            "aws:SourceArn" = aws_s3_bucket.terraform_state.arn
-          }
-        }
-      }
-    ]
-  })
-}
-
-resource "aws_s3_bucket_notification" "bucket_notification" {
-  bucket = aws_s3_bucket.terraform_state.id
-
-  topic {
-    topic_arn     = aws_sns_topic.bucket_notifications.arn
-    events        = ["s3:ObjectCreated:*"]
-    filter_prefix = "logs/" 
-  }
-
-  depends_on = [aws_sns_topic_policy.default]
-}
-
-# Email alert subscription
-resource "aws_sns_topic_subscription" "email_target" {
-  topic_arn = aws_sns_topic.bucket_notifications.arn
-  protocol  = "email"
-  endpoint  = "yazanalsadeh@outlook.com" 
-  }

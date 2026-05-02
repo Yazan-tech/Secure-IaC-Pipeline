@@ -30,6 +30,7 @@ resource "aws_security_group" "ec2_sg" {
     cidr_blocks = var.allowed_ssh_ips # Reads the list provided by GitHub Actions
   }
   egress {
+    description = "Allow Egress Connection "
     from_port = 0
     to_port = 0
     protocol = "-1"
