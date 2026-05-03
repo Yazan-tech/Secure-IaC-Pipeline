@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Checkout
+      # 1. Checkout Code
       - name: Checkout Code
         uses: actions/checkout@v4
 
@@ -23,91 +23,71 @@ jobs:
         uses: bridgecrewio/checkov-action@master
         with:
           directory: .
-          soft_fail: false
+          soft_fail: false # سيتوقف الـ Pipeline إذا وجد ثغرات أمنية لم يتم معالجتها أو عمل Skip لها
 
-      # 3. AWS OIDC
+      # 3. Configure AWS Credentials (OIDC)
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: arn:aws:iam::583067667495:role/github-to-aws-ocid
           aws-region: eu-central-1
 
-      #Get Runner Public IP
+      # 4. Get Runner Public IP (للسماح للـ GitHub Runner بالوصول عبر SSH)
       - name: Get Runner Public IP
         id: get_ip
         run: |
           RUNNER_IP=$(curl -s https://ifconfig.me)
           echo "RUNNER_IP=${RUNNER_IP}" >> $GITHUB_ENV
 
-
-      # 4. Setup Terraform
+      # 5. Setup Terraform
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
 
       # --------------------------------------------------
-      # 5. Bootstrap Terraform
+      # 6. Bootstrap Terraform (S3 & DynamoDB)
       # --------------------------------------------------
-      - name: Terraform Bootstrap Init
-        working-directory: ./bootstrap
-        run: terraform init
-
-      - name: Terraform Bootstrap Apply
-        working-directory: ./bootstrap
-        run: terraform apply -auto-approve
-      # 6. Infrastructure Terraform
-      - name: Terraform Infrastructure Apply
-        working-directory: ./Infrastructure
+      - name: Terraform Bootstrap Init & Apply
+        working-directory: ./terraform/bootstrap
         run: |
-          # Passing both Personal IP and Dynamic Runner IP to Terraform
-          terraform apply -auto-approve -var='allowed_ssh_ips=["17.23.25.115/32", "${{ env.RUNNER_IP }}/32"]'
-          
-          # Capture the Instance Public IP for subsequent Ansible steps
-          echo "INSTANCE_IP=$(terraform output -raw ec2_public_ip)" >> $GITHUB_ENV
-      # --------------------------------------------------
-      # 6. Infrastructure Terraform
-      # --------------------------------------------------
-      - name: Terraform Infrastructure Init
-        working-directory: ./Infrastucture
-        run: terraform init
-
-      - name: Terraform Infrastructure Apply
-        working-directory: ./Infrastucture
-        run: |
+          terraform init
           terraform apply -auto-approve
 
+      # --------------------------------------------------
+      # 7. Infrastructure Terraform (VPC & EC2)
+      # --------------------------------------------------
+      - name: Terraform Infrastructure Init & Apply
+        working-directory: ./terraform/Infrastucture
+        run: |
+          terraform init
+          terraform apply -auto-approve -var='allowed_ssh_ips=["17.23.25.115/32", "${{ env.RUNNER_IP }}/32"]'
+          
+          # استخراج الـ IP الخاص بالـ Instance لاستخدامه في Ansible
           echo "INSTANCE_IP=$(terraform output -raw ec2_public_ip)" >> $GITHUB_ENV
 
       # --------------------------------------------------
-      # 7. SSH Setup
+      # 8. SSH Setup
       # --------------------------------------------------
       - name: Setup SSH Key
         run: |
           mkdir -p ~/.ssh
           echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
+          # إضافة الـ IP لملف known_hosts لتجنب التوقف عند طلب تأكيد الهوية
           ssh-keyscan -H ${{ env.INSTANCE_IP }} >> ~/.ssh/known_hosts
 
       # --------------------------------------------------
-      # 8. Generate Inventory
-      # --------------------------------------------------
-      - name: Generate Inventory
-        run: |
-          echo "[web]" > inventory.ini
-          echo "${{ env.INSTANCE_IP }} ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/id_ed25519" >> inventory.ini
-
-      # --------------------------------------------------
-      # 9. Install Ansible
-      # --------------------------------------------------
-      - name: Install Ansible
-        run: |
-          sudo apt update
-          sudo apt install -y ansible
-
-      # --------------------------------------------------
-      # 10. Run Ansible Playbooks
+      # 9. Ansible Deployment
       # --------------------------------------------------
       - name: Run Ansible Playbooks
         run: |
+          # إنشاء ملف الـ Inventory ديناميكياً
+          echo "[web]" > inventory.ini
+          echo "${{ env.INSTANCE_IP }} ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/deploy_key" >> inventory.ini
+          
+          # التأكد من وجود Ansible
+          sudo apt update && sudo apt install -y ansible
+          
+          # تشغيل كافة الـ Playbooks الموجودة في مجلد ansible/playbooks
           for file in ansible/playbooks/*.yml; do
             echo "Running $file"
             ansible-playbook -i inventory.ini "$file"
