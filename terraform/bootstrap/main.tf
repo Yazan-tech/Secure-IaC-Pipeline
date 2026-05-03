@@ -147,7 +147,11 @@ resource "aws_s3_bucket_public_access_block" "pb_west" {
   provider = aws.west
   for_each = local.west_buckets
   bucket   = each.value
-  block_public_acls = true; block_public_policy = true; ignore_public_acls = true; restrict_public_buckets = true
+  block_public_acls = true
+  block_public_policy = true
+  ignore_public_acls = true
+  restrict_public_buckets = true
+  
 }
 
 resource "aws_s3_bucket_versioning" "ver_west" {
