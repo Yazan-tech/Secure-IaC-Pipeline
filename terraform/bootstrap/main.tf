@@ -54,13 +54,14 @@ resource "aws_kms_key" "replica_kms_key" {
 # ---------------------------------------------------------------------------------------------------------------------
 resource "aws_s3_bucket" "terraform_state" {
   # checkov:skip=CKV_AWS_144: Replication is handled or not required for this environment
-  bucket        = "my-unique-terraform-state-bucket-2026"
+  bucket        = "tf-state-secure-pipeline-2026-yazan-alsadeh"
   force_destroy = true 
 }
 
 resource "aws_s3_bucket" "log_bucket" {
   # checkov:skip=CKV_AWS_144: Replication is handled or not required for this environment
-  bucket        = "my-terraform-access-logs-2026"
+  provider = aws.west
+  bucket   = "my-terraform-access-logs-2026-west"
   force_destroy = true
 }
 
@@ -82,7 +83,7 @@ resource "aws_s3_bucket_logging" "state_logging" {
 resource "aws_s3_bucket_logging" "replica_logging" {
   provider      = aws.west
   bucket        = aws_s3_bucket.terraform_state_replica.id
-  target_bucket = aws_s3_bucket.log_bucket.id
+  target_bucket = aws_s3_bucket.log_bucket_west.id
   target_prefix = "replica-logs/"
 }
 
