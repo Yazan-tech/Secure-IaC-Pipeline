@@ -94,3 +94,63 @@ resource "aws_security_group_rule" "rds_mysql_ingress" {
   source_security_group_id = aws_security_group.ec2_sg.id # Linking to the EC2 SG ID
   security_group_id        = aws_security_group.rds_sg.id
 }
+# 1. IAM Role للنسخ الاحتياطي
+resource "aws_iam_role" "replication" {
+  name = "s3-replication-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Action = "sts:AssumeRole"
+      Effect = "Allow"
+      Principal = { Service = "s3.amazonaws.com" }
+    }]
+  })
+}
+
+resource "aws_iam_policy" "replication" {
+  name = "s3-replication-policy"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Action   = ["s3:GetReplicationConfiguration", "s3:ListBucket"]
+        Effect   = "Allow"
+        Resource = [aws_s3_bucket.terraform_state.arn]
+      },
+      {
+        Action   = ["s3:GetObjectVersionForReplication", "s3:GetObjectVersionAcl"]
+        Effect   = "Allow"
+        Resource = ["${aws_s3_bucket.terraform_state.arn}/*"]
+      },
+      {
+        Action   = ["s3:ReplicateObject", "s3:ReplicateDelete"]
+        Effect   = "Allow"
+        Resource = ["${aws_s3_bucket.terraform_state_replica.arn}/*"]
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "replication" {
+  role       = aws_iam_role.replication.name
+  policy_arn = aws_iam_policy.replication.arn
+}
+
+# 2. إعداد الـ Replication الفعلي
+resource "aws_s3_bucket_replication_configuration" "replication" {
+  depends_on = [aws_s3_bucket_versioning.versioning]
+
+  role   = aws_iam_role.replication.arn
+  bucket = aws_s3_bucket.terraform_state.id
+
+  rule {
+    id     = "state-replication-rule"
+    status = "Enabled"
+
+    destination {
+      bucket        = aws_s3_bucket.terraform_state_replica.arn
+      storage_class = "STANDARD"
+    }
+  }
+}

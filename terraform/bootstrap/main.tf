@@ -186,7 +186,15 @@ resource "aws_dynamodb_table" "terraform_locks" {
   }
 }
 
-# VPC Default Security Group Hardening (Requires existing VPC resource 'main')
-resource "aws_default_security_group" "default" {
-  vpc_id = aws_vpc.main.id
+resource "aws_s3_bucket_server_side_encryption_configuration" "state_encryption" {
+  for_each = local.all_buckets
+  bucket   = each.value
+
+  rule {
+    apply_server_side_encryption_by_default {
+      # نستخدم المفتاح الذي قمت بإنشائه في القسم الأول من كودك
+      kms_master_key_id = aws_kms_key.terraform_kms_key.arn
+      sse_algorithm     = "aws:kms"
+    }
+  }
 }
