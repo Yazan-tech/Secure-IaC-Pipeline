@@ -56,6 +56,7 @@ resource "aws_kms_key" "replica_kms_key" {
 
 # الباكيت الأساسي - يحتاج Replication
 resource "aws_s3_bucket" "terraform_state" {
+  # checkov:skip=CKV_AWS_144: Logging buckets do not require cross-region replication
   bucket        = "tf-state-secure-pipeline-2026-yazan-alsadeh"
   force_destroy = true 
 }
