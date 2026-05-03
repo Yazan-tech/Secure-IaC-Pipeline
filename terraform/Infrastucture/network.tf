@@ -9,7 +9,15 @@ resource "aws_vpc" "main" {
   cidr_block           = "10.0.0.0/16"
   enable_dns_hostnames = true
 }
+resource "aws_default_security_group" "default" {
+  vpc_id = aws_vpc.main.id
+  ingress = []
+  egress  = []
 
+  tags = {
+    Name = "Default-SG-Restricted"
+  }
+}
 data "aws_availability_zones" "available" {}
 
 

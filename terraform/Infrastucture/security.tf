@@ -108,8 +108,25 @@ resource "aws_iam_role" "replication" {
   })
 }
 
-resource "aws_iam_policy" "replication" {
-  name = "s3-replication-policy"
+# إضافة الـ Role اللازمة للنسخ
+resource "aws_iam_role" "replication" {
+  name = "tf-s3-replication-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Action = "sts:AssumeRole"
+      Effect = "Allow"
+      Principal = { Service = "s3.amazonaws.com" }
+    }]
+  })
+}
+
+# ربط الـ Policy بالـ Role (تأكد من تغيير الأسماء لتطابق باكتاتك)
+resource "aws_iam_role_policy" "replication" {
+  name = "tf-s3-replication-policy"
+  role = aws_iam_role.replication.id
+
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -130,6 +147,22 @@ resource "aws_iam_policy" "replication" {
       }
     ]
   })
+}
+
+# تفعيل الإعداد على الباكيت الأساسي
+resource "aws_s3_bucket_replication_configuration" "state_rep" {
+  depends_on = [aws_s3_bucket_versioning.versioning]
+  role       = aws_iam_role.replication.arn
+  bucket     = aws_s3_bucket.terraform_state.id
+
+  rule {
+    id     = "replicate-all"
+    status = "Enabled"
+    destination {
+      bucket        = aws_s3_bucket.terraform_state_replica.arn
+      storage_class = "STANDARD"
+    }
+  }
 }
 
 resource "aws_iam_role_policy_attachment" "replication" {
