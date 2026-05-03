@@ -215,7 +215,10 @@ resource "aws_dynamodb_table" "terraform_locks" {
              type = "S"
               }
   point_in_time_recovery { enabled = true }
-  server_side_encryption { enabled = true, kms_key_arn = aws_kms_key.terraform_kms_key.arn }
+  server_side_encryption { 
+    enabled = true
+     kms_key_arn = aws_kms_key.terraform_kms_key.arn 
+     }
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
