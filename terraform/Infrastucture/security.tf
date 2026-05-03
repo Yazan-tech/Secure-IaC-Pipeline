@@ -108,7 +108,7 @@ resource "aws_iam_role" "replication" {
   })
 }
 
-# إضافة الـ Role اللازمة للنسخ
+# adding th erole require to replication
 resource "aws_iam_role" "replication" {
   name = "tf-s3-replication-role"
 
@@ -122,7 +122,6 @@ resource "aws_iam_role" "replication" {
   })
 }
 
-# ربط الـ Policy بالـ Role (تأكد من تغيير الأسماء لتطابق باكتاتك)
 resource "aws_iam_role_policy" "replication" {
   name = "tf-s3-replication-policy"
   role = aws_iam_role.replication.id

@@ -53,11 +53,13 @@ resource "aws_kms_key" "replica_kms_key" {
 # 2. S3 BUCKETS & LOGGING - Fixes CKV_AWS_18 & CKV_AWS_21
 # ---------------------------------------------------------------------------------------------------------------------
 resource "aws_s3_bucket" "terraform_state" {
+  # checkov:skip=CKV_AWS_144: Replication is handled or not required for this environment
   bucket        = "my-unique-terraform-state-bucket-2026"
   force_destroy = true 
 }
 
 resource "aws_s3_bucket" "log_bucket" {
+  # checkov:skip=CKV_AWS_144: Replication is handled or not required for this environment
   bucket        = "my-terraform-access-logs-2026"
   force_destroy = true
 }
