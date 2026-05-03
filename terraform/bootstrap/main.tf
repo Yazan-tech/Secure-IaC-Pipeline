@@ -53,26 +53,29 @@ resource "aws_kms_key" "replica_kms_key" {
 # ---------------------------------------------------------------------------------------------------------------------
 # 3. S3 BUCKETS
 # ---------------------------------------------------------------------------------------------------------------------
+
+# الباكيت الأساسي - يحتاج Replication
 resource "aws_s3_bucket" "terraform_state" {
   bucket        = "tf-state-secure-pipeline-2026-yazan-alsadeh"
   force_destroy = true 
 }
 
+# باكتات السجلات والـ Replica - لا تحتاج Replication (Skip CKV_AWS_144)
 resource "aws_s3_bucket" "log_bucket" {
-  # checkov:skip=CKV_AWS_144: Logging bucket doesn't need replication
+  # checkov:skip=CKV_AWS_144: Logging bucket does not require cross-region replication
   bucket        = "tf-logs-central-2026-yazan-alsadeh"
   force_destroy = true
 }
 
 resource "aws_s3_bucket" "terraform_state_replica" {
-  # checkov:skip=CKV_AWS_144: This is the destination bucket
+  # checkov:skip=CKV_AWS_144: This is the disaster recovery destination bucket
   provider      = aws.west
   bucket        = "tf-state-replica-west-2026-yazan-alsadeh"
   force_destroy = true
 }
 
 resource "aws_s3_bucket" "log_bucket_west" {
-  # checkov:skip=CKV_AWS_144: Logging bucket doesn't need replication
+  # checkov:skip=CKV_AWS_144: Logging bucket does not require cross-region replication
   provider      = aws.west
   bucket        = "tf-logs-west-2026-yazan-alsadeh"
   force_destroy = true
@@ -95,82 +98,91 @@ resource "aws_s3_bucket_logging" "replica_logging" {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 5. COMPLIANCE - CENTRAL REGION (Fixes 301 Redirect)
+# 5. COMPLIANCE LOOPS (Central & West) - Fixes 301 Redirect & CKV2_AWS_62
 # ---------------------------------------------------------------------------------------------------------------------
 locals {
-  central_buckets = {
-    primary = aws_s3_bucket.terraform_state.id
-    log     = aws_s3_bucket.log_bucket.id
-  }
+  central_buckets = { primary = aws_s3_bucket.terraform_state.id, log = aws_s3_bucket.log_bucket.id }
+  west_buckets    = { replica = aws_s3_bucket.terraform_state_replica.id, log_w = aws_s3_bucket.log_bucket_west.id }
 }
 
-resource "aws_s3_bucket_public_access_block" "public_block_central" {
+# --- Central Region Resources ---
+resource "aws_s3_bucket_public_access_block" "pb_central" {
   for_each = local.central_buckets
   bucket   = each.value
-  block_public_acls       = true
-  block_public_policy     = true
-  ignore_public_acls      = true
+  block_public_acls = true
+  block_public_policy = true
+  ignore_public_acls = true
   restrict_public_buckets = true
 }
 
-resource "aws_s3_bucket_versioning" "versioning_central" {
+resource "aws_s3_bucket_versioning" "ver_central" {
   for_each = local.central_buckets
   bucket   = each.value
   versioning_configuration { status = "Enabled" }
 }
 
-resource "aws_s3_bucket_lifecycle_configuration" "lifecycle_central" {
+resource "aws_s3_bucket_lifecycle_configuration" "lc_central" {
   for_each = local.central_buckets
   bucket   = each.value
   rule {
-    id     = "auto-cleanup"
+    id = "cleanup"
     status = "Enabled"
     expiration { days = 90 }
     abort_incomplete_multipart_upload { days_after_initiation = 7 }
   }
 }
 
-# ---------------------------------------------------------------------------------------------------------------------
-# 6. COMPLIANCE - WEST REGION (Fixes 301 Redirect)
-# ---------------------------------------------------------------------------------------------------------------------
-locals {
-  west_buckets = {
-    replica = aws_s3_bucket.terraform_state_replica.id
-    log_w   = aws_s3_bucket.log_bucket_west.id
+# حل مشكلة CKV2_AWS_62 بالتنبيهات
+resource "aws_s3_bucket_notification" "notif_central" {
+  for_each = local.central_buckets
+  bucket   = each.value
+  topic {
+    topic_arn = aws_sns_topic.s3_event_alerts.arn
+    events    = ["s3:ObjectCreated:*", "s3:ObjectRemoved:*"]
   }
 }
 
-resource "aws_s3_bucket_public_access_block" "public_block_west" {
+# --- West Region Resources ---
+resource "aws_s3_bucket_public_access_block" "pb_west" {
   provider = aws.west
   for_each = local.west_buckets
   bucket   = each.value
-  block_public_acls       = true
-  block_public_policy     = true
-  ignore_public_acls      = true
-  restrict_public_buckets = true
+  block_public_acls = true; block_public_policy = true; ignore_public_acls = true; restrict_public_buckets = true
 }
 
-resource "aws_s3_bucket_versioning" "versioning_west" {
+resource "aws_s3_bucket_versioning" "ver_west" {
   provider = aws.west
   for_each = local.west_buckets
   bucket   = each.value
   versioning_configuration { status = "Enabled" }
 }
 
-resource "aws_s3_bucket_lifecycle_configuration" "lifecycle_west" {
+resource "aws_s3_bucket_lifecycle_configuration" "lc_west" {
   provider = aws.west
   for_each = local.west_buckets
   bucket   = each.value
   rule {
-    id     = "auto-cleanup"
+    id = "cleanup"
     status = "Enabled"
     expiration { days = 90 }
-    abort_incomplete_multipart_upload { days_after_initiation = 7 }
+    abort_incomplete_multipart_upload { 
+    days_after_initiation = 7 
+    }
+  }
+}
+
+resource "aws_s3_bucket_notification" "notif_west" {
+  provider = aws.west
+  for_each = local.west_buckets
+  bucket   = each.value
+  topic {
+    topic_arn = aws_sns_topic.s3_event_alerts.arn
+    events    = ["s3:ObjectCreated:*", "s3:ObjectRemoved:*"]
   }
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 7. MONITORING & DYNAMODB
+# 6. MONITORING & DYNAMODB
 # ---------------------------------------------------------------------------------------------------------------------
 resource "aws_sns_topic" "s3_event_alerts" {
   name              = "s3-event-alerts-yazan"
@@ -182,7 +194,10 @@ resource "aws_sns_topic_policy" "s3_sns_policy" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect = "Allow", Principal = { Service = "s3.amazonaws.com" }, Action = "SNS:Publish", Resource = aws_sns_topic.s3_event_alerts.arn
+      Effect = "Allow"
+      Principal = { Service = "s3.amazonaws.com" }
+      Action = "SNS:Publish"
+      Resource = aws_sns_topic.s3_event_alerts.arn
     }]
   })
 }
@@ -191,10 +206,10 @@ resource "aws_dynamodb_table" "terraform_locks" {
   name         = "terraform-lock-table-yazan"
   billing_mode = "PAY_PER_REQUEST"
   hash_key     = "LockID"
-  attribute { 
-    name = "LockID"
-     type = "S" 
-    }
+  attribute {
+     name = "LockID"
+      type = "S"
+     }
   point_in_time_recovery { enabled = true }
   server_side_encryption {
     enabled     = true
@@ -203,27 +218,26 @@ resource "aws_dynamodb_table" "terraform_locks" {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 8. ENCRYPTION CONFIG
+# 7. ENCRYPTION CONFIG
 # ---------------------------------------------------------------------------------------------------------------------
 resource "aws_s3_bucket_server_side_encryption_configuration" "central_enc" {
   for_each = local.central_buckets
   bucket   = each.value
-  rule {     
-    apply_server_side_encryption_by_default   { 
-    kms_master_key_id = aws_kms_key.terraform_kms_key.arn
-     sse_algorithm = "aws:kms" 
-    } 
-  }
+  rule { 
+    apply_server_side_encryption_by_default {
+     kms_master_key_id = aws_kms_key.terraform_kms_key.arn
+      sse_algorithm = "aws:kms" 
+      }
+    }
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "west_enc" {
   provider = aws.west
   for_each = local.west_buckets
   bucket   = each.value
-  rule {
-     apply_server_side_encryption_by_default {
-       kms_master_key_id = aws_kms_key.replica_kms_key.arn
-       sse_algorithm = "aws:kms"
-       } 
-      }
+  rule { 
+    apply_server_side_encryption_by_default {
+     kms_master_key_id = aws_kms_key.replica_kms_key.arn
+      sse_algorithm = "aws:kms" }
+   }
 }
