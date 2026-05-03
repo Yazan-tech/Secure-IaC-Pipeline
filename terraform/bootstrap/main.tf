@@ -168,13 +168,24 @@ resource "aws_s3_bucket_versioning" "versioning" {
 }
 
 # Lifecycle Configuration (حل CKV2_AWS_61)
+# Lifecycle Configuration (Fixes CKV2_AWS_61 & CKV_AWS_300)
 resource "aws_s3_bucket_lifecycle_configuration" "lifecycle" {
   for_each = local.all_buckets
   bucket   = each.value
+
   rule {
     id     = "auto-cleanup"
     status = "Enabled"
-    expiration { days = 90 }
+
+    # حذف الملفات بعد 90 يوم
+    expiration {
+      days = 90
+    }
+
+    # تنظيف أجزاء الملفات التي لم يكتمل رفعها بعد 7 أيام (حل مشكلة CKV_AWS_300)
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
   }
 }
 
