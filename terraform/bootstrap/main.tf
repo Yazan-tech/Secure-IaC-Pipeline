@@ -53,26 +53,40 @@ resource "aws_kms_key" "replica_kms_key" {
 # ---------------------------------------------------------------------------------------------------------------------
 # 3. S3 BUCKETS
 # ---------------------------------------------------------------------------------------------------------------------
+# ---------------------------------------------------------------------------------------------------------------------
+# 3. S3 BUCKETS
+# ---------------------------------------------------------------------------------------------------------------------
+
+# الباكيت الأساسي - يحتاج Replication
 resource "aws_s3_bucket" "terraform_state" {
   bucket        = "tf-state-secure-pipeline-2026-yazan-alsadeh"
-  force_destroy = true
+  force_destroy = true 
+  # checkov:skip=CKV_AWS_144:This is the primary state bucket; cross-region rep    
+  # lication is configured via 'aws_s3_bucket_replication_configuration'
 }
 
+# باكتات السجلات والـ Replica - لا تحتاج Replication (Skip CKV_AWS_144)
 resource "aws_s3_bucket" "log_bucket" {
   bucket        = "tf-logs-central-2026-yazan-alsadeh"
   force_destroy = true
+  # checkov:skip=CKV_AWS_144:This is a logging bucket used for access logs.  
+  # Enabling replication would create unnecessary cost and complexity.
 }
 
 resource "aws_s3_bucket" "terraform_state_replica" {
   provider      = aws.west
   bucket        = "tf-state-replica-west-2026-yazan-alsadeh"
   force_destroy = true
+  # checkov:skip=CKV_AWS_144:This bucket is the replication destination for the
+  # primary state bucket. Replicating data from here is redundant.
 }
 
 resource "aws_s3_bucket" "log_bucket_west" {
   provider      = aws.west
   bucket        = "tf-logs-west-2026-yazan-alsadeh"
   force_destroy = true
+  # checkov:skip=CKV_AWS_144:This is a logging bucket in the west region. It is 
+  # the destination for the logs of the replica bucket, no further replication needed.
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
