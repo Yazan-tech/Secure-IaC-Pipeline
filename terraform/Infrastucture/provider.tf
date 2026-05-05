@@ -1,12 +1,11 @@
 terraform {
   backend "s3" {
     bucket         = "my-unique-terraform-state-bucket-2026"
-    key            = "global/s3/terraform.tfstate"
+    key            = "terraform.tfstate"
     region         = "eu-central-1"
     dynamodb_table = "terraform-lock-table"
     encrypt        = true
   }
-
   required_providers {
     aws = {
       source  = "hashicorp/aws"

@@ -59,7 +59,7 @@ jobs:
         working-directory: ./terraform/Infrastucture
         run: |
           terraform init
-          terraform apply -auto-approve -var='allowed_ssh_ips=["17.23.25.115/32", "${{ env.RUNNER_IP }}/32"]'
+          terraform apply -auto-approve -var='allowed_ssh_ips=["176.29.56.108/32", "${{ env.RUNNER_IP }}/32"]'
           
           # استخراج الـ IP الخاص بالـ Instance لاستخدامه في Ansible
           echo "INSTANCE_IP=$(terraform output -raw ec2_public_ip)" >> $GITHUB_ENV
