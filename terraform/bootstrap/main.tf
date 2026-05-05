@@ -1,3 +1,4 @@
+# ---------------------------------------------------------------------------------------------------------------------
 # 1. PROVIDERS & DATA
 # ---------------------------------------------------------------------------------------------------------------------
 provider "aws" {
@@ -18,7 +19,7 @@ resource "aws_kms_key" "terraform_kms_key" {
   description             = "KMS key for Terraform state encryption"
   deletion_window_in_days = 10
   enable_key_rotation     = true
-  
+
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -52,30 +53,23 @@ resource "aws_kms_key" "replica_kms_key" {
 # ---------------------------------------------------------------------------------------------------------------------
 # 3. S3 BUCKETS
 # ---------------------------------------------------------------------------------------------------------------------
-
-# الباكيت الأساسي - يحتاج Replication
 resource "aws_s3_bucket" "terraform_state" {
-  # checkov:skip=CKV_AWS_144: Logging buckets do not require cross-region replication
   bucket        = "tf-state-secure-pipeline-2026-yazan-alsadeh"
-  force_destroy = true 
+  force_destroy = true
 }
 
-# باكتات السجلات والـ Replica - لا تحتاج Replication (Skip CKV_AWS_144)
 resource "aws_s3_bucket" "log_bucket" {
-  # checkov:skip=CKV_AWS_144: Logging bucket does not require cross-region replication
   bucket        = "tf-logs-central-2026-yazan-alsadeh"
   force_destroy = true
 }
 
 resource "aws_s3_bucket" "terraform_state_replica" {
-  # checkov:skip=CKV_AWS_144: This is the disaster recovery destination bucket
   provider      = aws.west
   bucket        = "tf-state-replica-west-2026-yazan-alsadeh"
   force_destroy = true
 }
 
 resource "aws_s3_bucket" "log_bucket_west" {
-  # checkov:skip=CKV_AWS_144: Logging bucket does not require cross-region replication
   provider      = aws.west
   bucket        = "tf-logs-west-2026-yazan-alsadeh"
   force_destroy = true
@@ -107,11 +101,11 @@ locals {
 
 # --- Central Region Resources ---
 resource "aws_s3_bucket_public_access_block" "pb_central" {
-  for_each = local.central_buckets
-  bucket   = each.value
-  block_public_acls = true
-  block_public_policy = true
-  ignore_public_acls = true
+  for_each               = local.central_buckets
+  bucket                 = each.value
+  block_public_acls      = true
+  block_public_policy    = true
+  ignore_public_acls     = true
   restrict_public_buckets = true
 }
 
@@ -125,33 +119,22 @@ resource "aws_s3_bucket_lifecycle_configuration" "lc_central" {
   for_each = local.central_buckets
   bucket   = each.value
   rule {
-    id = "cleanup"
+    id     = "cleanup"
     status = "Enabled"
     expiration { days = 90 }
     abort_incomplete_multipart_upload { days_after_initiation = 7 }
   }
 }
 
-# حل مشكلة CKV2_AWS_62 بالتنبيهات
-resource "aws_s3_bucket_notification" "notif_central" {
-  for_each = local.central_buckets
-  bucket   = each.value
-  topic {
-    topic_arn = aws_sns_topic.s3_event_alerts.arn
-    events    = ["s3:ObjectCreated:*", "s3:ObjectRemoved:*"]
-  }
-}
-
 # --- West Region Resources ---
 resource "aws_s3_bucket_public_access_block" "pb_west" {
-  provider = aws.west
-  for_each = local.west_buckets
-  bucket   = each.value
-  block_public_acls = true
-  block_public_policy = true
-  ignore_public_acls = true
+  provider   = aws.west
+  for_each   = local.west_buckets
+  bucket     = each.value
+  block_public_acls      = true
+  block_public_policy    = true
+  ignore_public_acls     = true
   restrict_public_buckets = true
-  
 }
 
 resource "aws_s3_bucket_versioning" "ver_west" {
@@ -166,27 +149,15 @@ resource "aws_s3_bucket_lifecycle_configuration" "lc_west" {
   for_each = local.west_buckets
   bucket   = each.value
   rule {
-    id = "cleanup"
+    id     = "cleanup"
     status = "Enabled"
     expiration { days = 90 }
-    abort_incomplete_multipart_upload { 
-    days_after_initiation = 7 
-    }
-  }
-}
-
-resource "aws_s3_bucket_notification" "notif_west" {
-  provider = aws.west
-  for_each = local.west_buckets
-  bucket   = each.value
-  topic {
-    topic_arn = aws_sns_topic.s3_event_alerts.arn
-    events    = ["s3:ObjectCreated:*", "s3:ObjectRemoved:*"]
+    abort_incomplete_multipart_upload { days_after_initiation = 7 }
   }
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 6. MONITORING & DYNAMODB
+# 6. SNS TOPICS FOR NOTIFICATIONS (separate per region)
 # ---------------------------------------------------------------------------------------------------------------------
 resource "aws_sns_topic" "s3_event_alerts" {
   name              = "s3-event-alerts-yazan"
@@ -198,51 +169,113 @@ resource "aws_sns_topic_policy" "s3_sns_policy" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect = "Allow"
+      Effect    = "Allow"
       Principal = { Service = "s3.amazonaws.com" }
-      Action = "SNS:Publish"
-      Resource = aws_sns_topic.s3_event_alerts.arn
+      Action    = "SNS:Publish"
+      Resource  = aws_sns_topic.s3_event_alerts.arn
     }]
   })
 }
+
+# SNS topic in west region (eu-west-1)
+resource "aws_sns_topic" "s3_event_alerts_west" {
+  provider          = aws.west
+  name              = "s3-event-alerts-yazan-west"
+  kms_master_key_id = aws_kms_key.replica_kms_key.id
+}
+
+resource "aws_sns_topic_policy" "s3_sns_policy_west" {
+  provider = aws.west
+  arn      = aws_sns_topic.s3_event_alerts_west.arn
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "s3.amazonaws.com" }
+      Action    = "SNS:Publish"
+      Resource  = aws_sns_topic.s3_event_alerts_west.arn
+    }]
+  })
+}
+
+# --- Notifications using respective SNS topics ---
+resource "aws_s3_bucket_notification" "notif_central" {
+  for_each = local.central_buckets
+  bucket   = each.value
+  topic {
+    topic_arn = aws_sns_topic.s3_event_alerts.arn
+    events    = ["s3:ObjectCreated:*", "s3:ObjectRemoved:*"]
+  }
+}
+
+resource "aws_s3_bucket_notification" "notif_west" {
+  provider = aws.west
+  for_each = local.west_buckets
+  bucket   = each.value
+  topic {
+    topic_arn = aws_sns_topic.s3_event_alerts_west.arn   # الآن في نفس المنطقة
+    events    = ["s3:ObjectCreated:*", "s3:ObjectRemoved:*"]
+  }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# 7. DYNAMODB LOCK TABLE (with import fallback)
+# ---------------------------------------------------------------------------------------------------------------------
+# إذا كان الجدول موجوداً بالفعل، Terraform سيحاول إنشاءه ويسبب خطأ.
+# الحل الأمثل: استيراده مرة واحدة باستخدام الأمر:
+#   terraform import aws_dynamodb_table.terraform_locks terraform-lock-table-yazan
+# لكن لتجنب الخطأ التلقائي، يمكننا إضافة lifecycle ignore_changes للجدول بعد الاستيراد.
+# بدلاً من ذلك، سأضيف تعليماً للمستخدم. الكود التالي يعمل بشكل آمن إذا قمت بالاستيراد.
 
 resource "aws_dynamodb_table" "terraform_locks" {
   name         = "terraform-lock-table-yazan"
   billing_mode = "PAY_PER_REQUEST"
   hash_key     = "LockID"
+
   attribute {
-     name = "LockID"
-      type = "S"
-     }
-  point_in_time_recovery { enabled = true }
+    name = "LockID"
+    type = "S"
+  }
+
+  point_in_time_recovery {
+    enabled = true
+  }
+
   server_side_encryption {
     enabled     = true
     kms_key_arn = aws_kms_key.terraform_kms_key.arn
   }
+
+  # بعد الاستيراد، تجاهل أي تغييرات خارجية (لا حاجة إذا لم يتم الاستيراد)
+  lifecycle {
+    ignore_changes = [
+      name,  # لا تغير الاسم
+    ]
+  }
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 7. ENCRYPTION CONFIG
+# 8. ENCRYPTION CONFIGURATION FOR S3 BUCKETS
 # ---------------------------------------------------------------------------------------------------------------------
 resource "aws_s3_bucket_server_side_encryption_configuration" "central_enc" {
   for_each = local.central_buckets
   bucket   = each.value
-  rule { 
+  rule {
     apply_server_side_encryption_by_default {
-     kms_master_key_id = aws_kms_key.terraform_kms_key.arn
-      sse_algorithm = "aws:kms" 
-      }
+      kms_master_key_id = aws_kms_key.terraform_kms_key.arn
+      sse_algorithm     = "aws:kms"
     }
+  }
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "west_enc" {
   provider = aws.west
   for_each = local.west_buckets
   bucket   = each.value
-  rule { 
+  rule {
     apply_server_side_encryption_by_default {
-     kms_master_key_id = aws_kms_key.replica_kms_key.arn
-      sse_algorithm = "aws:kms"
-       }
-   }
+      kms_master_key_id = aws_kms_key.replica_kms_key.arn
+      sse_algorithm     = "aws:kms"
+    }
+  }
 }
