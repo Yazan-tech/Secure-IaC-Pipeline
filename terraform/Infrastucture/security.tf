@@ -94,19 +94,6 @@ resource "aws_security_group_rule" "rds_mysql_ingress" {
   source_security_group_id = aws_security_group.ec2_sg.id # Linking to the EC2 SG ID
   security_group_id        = aws_security_group.rds_sg.id
 }
-# 1. IAM Role للنسخ الاحتياطي
-resource "aws_iam_role" "replication" {
-  name = "s3-replication-role"
-
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Action = "sts:AssumeRole"
-      Effect = "Allow"
-      Principal = { Service = "s3.amazonaws.com" }
-    }]
-  })
-}
 
 # adding th erole require to replication
 resource "aws_iam_role" "replication" {
