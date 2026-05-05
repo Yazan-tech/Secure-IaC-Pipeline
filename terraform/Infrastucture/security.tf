@@ -110,6 +110,7 @@ resource "aws_iam_role" "replication" {
 }
 
 resource "aws_iam_role_policy" "replication" {
+  count = 0
   name = "tf-s3-replication-policy"
   role = aws_iam_role.replication.id
 
@@ -137,6 +138,7 @@ resource "aws_iam_role_policy" "replication" {
 
 # تفعيل الإعداد على الباكيت الأساسي
 resource "aws_s3_bucket_replication_configuration" "state_rep" {
+  count = 0
   depends_on = [aws_s3_bucket_versioning.versioning]
   role       = aws_iam_role.replication.arn
   bucket     = aws_s3_bucket.terraform_state.id
@@ -152,12 +154,14 @@ resource "aws_s3_bucket_replication_configuration" "state_rep" {
 }
 
 resource "aws_iam_role_policy_attachment" "replication" {
+  count = 0
   role       = aws_iam_role.replication.name
   policy_arn = aws_iam_policy.replication.arn
 }
 
 # 2. إعداد الـ Replication الفعلي
 resource "aws_s3_bucket_replication_configuration" "replication" {
+  count = 0
   depends_on = [aws_s3_bucket_versioning.versioning]
 
   role   = aws_iam_role.replication.arn
