@@ -33,8 +33,8 @@ resource "aws_db_instance" "db" {
   instance_class         = "db.t3.micro"
   db_subnet_group_name   = aws_db_subnet_group.rds_sub.name
   vpc_security_group_ids = [aws_security_group.rds_sg.id]
-  username = local.db_secret.username
-  password = local.db_secret.password
+  username = local.db_credentials.username
+  password = local.db_credentials.password
   skip_final_snapshot    = true
 
   auto_minor_version_upgrade = true
