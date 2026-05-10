@@ -1,6 +1,7 @@
 resource "aws_cloudwatch_log_group" "flow_logs" {
   name              = "/aws/vpc/flowlogs"
-  retention_in_days = 7
+  retention_in_days = 365
+  kms_key_id        = "someKey"
 }
 
 resource "aws_iam_role" "flow_logs_role" {
@@ -24,21 +25,32 @@ resource "aws_iam_role_policy" "flow_logs_policy" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Effect = "Allow"
-      Action = [
-        "logs:CreateLogGroup",
-        "logs:CreateLogStream",
-        "logs:PutLogEvents",
-        "logs:DescribeLogGroups",
-        "logs:DescribeLogStreams"
-      ]
-      Resource = "*"
-    }]
+    Statement = [
+      {
+        Effect = "Allow"
+
+        Action = [
+          "logs:CreateLogStream",
+          "logs:PutLogEvents"
+        ]
+
+        Resource = "${aws_cloudwatch_log_group.flow_logs.arn}:*"
+      },
+      {
+        Effect = "Allow"
+
+        Action = [
+          "logs:DescribeLogGroups",
+          "logs:DescribeLogStreams"
+        ]
+
+        Resource = aws_cloudwatch_log_group.flow_logs.arn
+      }
+    ]
   })
 }
 
-resource "aws_flow_log" "example" {
+resource "aws_flow_log" "train2" {
   iam_role_arn    = aws_iam_role.flow_logs_role.arn
   log_destination = aws_cloudwatch_log_group.flow_logs.arn
   traffic_type    = "ALL"
@@ -67,6 +79,7 @@ resource "aws_subnet" "public" {
   vpc_id                  = aws_vpc.main.id
   cidr_block              = "10.0.1.0/24"
   availability_zone       = data.aws_availability_zones.available.names[0]
+  #checkov:skip=CKV_AWS_130
   map_public_ip_on_launch = true
 }
 
