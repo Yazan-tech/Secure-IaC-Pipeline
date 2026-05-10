@@ -1,54 +1,45 @@
 # infrastructure/security.tf
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 1. IAM ROLE FOR EC2
+# 1. IAM ROLE & INSTANCE PROFILE
 # ---------------------------------------------------------------------------------------------------------------------
 
+# IAM Role for EC2 instances to interact with AWS services
 resource "aws_iam_role" "ec2_role" {
   name = "EC2AppRole"
-
+  
+  # Policy allowing EC2 service to assume this role
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
       Action = "sts:AssumeRole"
       Effect = "Allow"
-      Principal = {
-        Service = "ec2.amazonaws.com"
-      }
+      Principal = { Service = "ec2.amazonaws.com" }
     }]
   })
-
-  tags = {
-    Name = "ec2-app-role"
-  }
 }
 
-# ---------------------------------------------------------------------------------------------------------------------
-# 2. IAM POLICY ATTACHMENT (LEAST PRIVILEGE)
-# ---------------------------------------------------------------------------------------------------------------------
-
-resource "aws_iam_role_policy_attachment" "s3_readonly_access" {
+# IAM Policy Attachment: Security Best Practice
+# Replaced 'AmazonS3FullAccess' with 'AmazonS3ReadOnlyAccess' to follow Least Privilege principle
+resource "aws_iam_role_policy_attachment" "s3_access" {
   role       = aws_iam_role.ec2_role.name
-  policy_arn = "arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess"
+  policy_arn = "arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess" 
 }
 
-# ---------------------------------------------------------------------------------------------------------------------
-# 3. IAM INSTANCE PROFILE
-# ---------------------------------------------------------------------------------------------------------------------
-
+# Instance Profile used to attach the IAM Role to EC2 instances
 resource "aws_iam_instance_profile" "ec2_profile" {
   name = "EC2-Profile-2026"
   role = aws_iam_role.ec2_role.name
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 4. EC2 SECURITY GROUP
+# 2. EC2 SECURITY GROUP
 # ---------------------------------------------------------------------------------------------------------------------
 
 resource "aws_security_group" "ec2_sg" {
   name        = "ec2-application-sg"
-  description = "Security group for EC2 application servers"
   vpc_id      = aws_vpc.main.id
+  description = "Security group for application EC2 instances managing SSH and outbound traffic"
 
   tags = {
     Name        = "ec2-app-sg"
@@ -56,78 +47,36 @@ resource "aws_security_group" "ec2_sg" {
   }
 }
 
-# ---------------------------------------------------------------------------------------------------------------------
-# 5. SSH INGRESS RULE
-# ---------------------------------------------------------------------------------------------------------------------
-
+# Standalone rule for SSH Ingress
 resource "aws_security_group_rule" "ec2_ssh_ingress" {
   type              = "ingress"
-  description       = "Allow SSH access only from approved IP addresses"
+  description       = "Allow SSH access from restricted IPs provided by GitHub Actions"
   from_port         = 22
   to_port           = 22
   protocol          = "tcp"
-
-  cidr_blocks = var.allowed_ssh_ips
-
+  cidr_blocks       = var.allowed_ssh_ips
   security_group_id = aws_security_group.ec2_sg.id
 }
 
-# ---------------------------------------------------------------------------------------------------------------------
-# 6. HTTP INGRESS RULE
-# ---------------------------------------------------------------------------------------------------------------------
-
-resource "aws_security_group_rule" "ec2_http_ingress" {
-  type              = "ingress"
-  description       = "Allow HTTP traffic"
-  from_port         = 80
-  to_port           = 80
-  protocol          = "tcp"
-
-  cidr_blocks = ["0.0.0.0/0"]
-
-  security_group_id = aws_security_group.ec2_sg.id
-}
-
-# ---------------------------------------------------------------------------------------------------------------------
-# 7. HTTPS INGRESS RULE
-# ---------------------------------------------------------------------------------------------------------------------
-
-resource "aws_security_group_rule" "ec2_https_ingress" {
-  type              = "ingress"
-  description       = "Allow HTTPS traffic"
-  from_port         = 443
-  to_port           = 443
-  protocol          = "tcp"
-
-  cidr_blocks = ["0.0.0.0/0"]
-
-  security_group_id = aws_security_group.ec2_sg.id
-}
-
-# ---------------------------------------------------------------------------------------------------------------------
-# 8. EGRESS RULE
-# ---------------------------------------------------------------------------------------------------------------------
-
+# Standalone rule for Egress (Outbound)
 resource "aws_security_group_rule" "ec2_egress" {
   type              = "egress"
-  description       = "Allow outbound internet access"
+  description       = "Allow outbound traffic only to specific destination CIDRs"
   from_port         = 0
   to_port           = 0
   protocol          = "-1"
-
-  cidr_blocks = ["0.0.0.0/0"]
-
+  cidr_blocks       = var.allowed_ssh_ips
   security_group_id = aws_security_group.ec2_sg.id
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 9. RDS SECURITY GROUP
+# 3. RDS SECURITY GROUP
 # ---------------------------------------------------------------------------------------------------------------------
 
 resource "aws_security_group" "rds_sg" {
   name        = "rds-database-sg"
-  description = "Security group for RDS database"
   vpc_id      = aws_vpc.main.id
+  description = "Security group for RDS database restricting access to the EC2 application layer"
 
   tags = {
     Name        = "rds-db-sg"
@@ -135,33 +84,96 @@ resource "aws_security_group" "rds_sg" {
   }
 }
 
-# ---------------------------------------------------------------------------------------------------------------------
-# 10. MYSQL INGRESS FROM EC2 ONLY
-# ---------------------------------------------------------------------------------------------------------------------
-
+# Standalone rule for Database Ingress
 resource "aws_security_group_rule" "rds_mysql_ingress" {
   type                     = "ingress"
-  description              = "Allow MySQL access only from EC2 application layer"
+  description              = "Allow MySQL connection on port 3306 exclusively from the EC2 security group"
   from_port                = 3306
   to_port                  = 3306
   protocol                 = "tcp"
-
-  source_security_group_id = aws_security_group.ec2_sg.id
+  source_security_group_id = aws_security_group.ec2_sg.id # Linking to the EC2 SG ID
   security_group_id        = aws_security_group.rds_sg.id
 }
 
-# ---------------------------------------------------------------------------------------------------------------------
-# 11. OPTIONAL RDS EGRESS
-# ---------------------------------------------------------------------------------------------------------------------
+# adding th erole require to replication
+resource "aws_iam_role" "replication" {
+  name = "tf-s3-replication-role"
 
-resource "aws_security_group_rule" "rds_egress" {
-  type              = "egress"
-  description       = "Allow outbound traffic from RDS"
-  from_port         = 0
-  to_port           = 0
-  protocol          = "-1"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Action = "sts:AssumeRole"
+      Effect = "Allow"
+      Principal = { Service = "s3.amazonaws.com" }
+    }]
+  })
+}
 
-  cidr_blocks = ["0.0.0.0/0"]
+resource "aws_iam_role_policy" "replication" {
+  count = 0
+  name = "tf-s3-replication-policy"
+  role = aws_iam_role.replication.id
 
-  security_group_id = aws_security_group.rds_sg.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Action   = ["s3:GetReplicationConfiguration", "s3:ListBucket"]
+        Effect   = "Allow"
+        Resource = [aws_s3_bucket.terraform_state.arn]
+      },
+      {
+        Action   = ["s3:GetObjectVersionForReplication", "s3:GetObjectVersionAcl"]
+        Effect   = "Allow"
+        Resource = ["${aws_s3_bucket.terraform_state.arn}/*"]
+      },
+      {
+        Action   = ["s3:ReplicateObject", "s3:ReplicateDelete"]
+        Effect   = "Allow"
+        Resource = ["${aws_s3_bucket.terraform_state_replica.arn}/*"]
+      }
+    ]
+  })
+}
+
+# تفعيل الإعداد على الباكيت الأساسي
+resource "aws_s3_bucket_replication_configuration" "state_rep" {
+  count = 0
+  depends_on = [aws_s3_bucket_versioning.versioning]
+  role       = aws_iam_role.replication.arn
+  bucket     = aws_s3_bucket.terraform_state.id
+
+  rule {
+    id     = "replicate-all"
+    status = "Enabled"
+    destination {
+      bucket        = aws_s3_bucket.terraform_state_replica.arn
+      storage_class = "STANDARD"
+    }
+  }
+}
+
+resource "aws_iam_role_policy_attachment" "replication" {
+  count = 0
+  role       = aws_iam_role.replication.name
+  policy_arn = aws_iam_policy.replication.arn
+}
+
+# 2. إعداد الـ Replication الفعلي
+resource "aws_s3_bucket_replication_configuration" "replication" {
+  count = 0
+  depends_on = [aws_s3_bucket_versioning.versioning]
+
+  role   = aws_iam_role.replication.arn
+  bucket = aws_s3_bucket.terraform_state.id
+
+  rule {
+    id     = "state-replication-rule"
+    status = "Enabled"
+
+    destination {
+      bucket        = aws_s3_bucket.terraform_state_replica.arn
+      storage_class = "STANDARD"
+    }
+  }
 }
