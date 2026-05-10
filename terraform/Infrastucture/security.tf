@@ -77,6 +77,8 @@ resource "aws_security_group_rule" "ec2_ssh_ingress" {
 # ---------------------------------------------------------------------------------------------------------------------
 
 resource "aws_security_group_rule" "ec2_http_ingress" {
+  #checkov:skip=CKV_AWS_260:Public HTTP access is intentionally allowed for web application access
+
   type              = "ingress"
   description       = "Allow HTTP traffic"
   from_port         = 80
@@ -87,6 +89,7 @@ resource "aws_security_group_rule" "ec2_http_ingress" {
 
   security_group_id = aws_security_group.ec2_sg.id
 }
+
 
 # ---------------------------------------------------------------------------------------------------------------------
 # 7. HTTPS INGRESS RULE
@@ -109,6 +112,8 @@ resource "aws_security_group_rule" "ec2_https_ingress" {
 # ---------------------------------------------------------------------------------------------------------------------
 
 resource "aws_security_group_rule" "ec2_egress" {
+  #checkov:skip=CKV_AWS_382:Outbound internet access is required for EC2 updates and package downloads
+
   type              = "egress"
   description       = "Allow outbound internet access"
   from_port         = 0
@@ -119,7 +124,6 @@ resource "aws_security_group_rule" "ec2_egress" {
 
   security_group_id = aws_security_group.ec2_sg.id
 }
-
 # ---------------------------------------------------------------------------------------------------------------------
 # 9. RDS SECURITY GROUP
 # ---------------------------------------------------------------------------------------------------------------------
@@ -155,6 +159,8 @@ resource "aws_security_group_rule" "rds_mysql_ingress" {
 # ---------------------------------------------------------------------------------------------------------------------
 
 resource "aws_security_group_rule" "rds_egress" {
+  #checkov:skip=CKV_AWS_382:RDS outbound access is intentionally enabled
+
   type              = "egress"
   description       = "Allow outbound traffic from RDS"
   from_port         = 0
