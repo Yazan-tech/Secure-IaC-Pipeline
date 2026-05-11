@@ -38,7 +38,8 @@ resource "aws_db_instance" "db" {
   skip_final_snapshot    = true
 
   auto_minor_version_upgrade = true
-  monitoring_interval  = 5
+  monitoring_interval = 60
+  monitoring_role_arn = aws_iam_role.rds_monitoring.arn
   storage_encrypted    = true
   multi_az             = true
   iam_database_authentication_enabled = true

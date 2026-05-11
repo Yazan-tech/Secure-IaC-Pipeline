@@ -1,7 +1,6 @@
 resource "aws_cloudwatch_log_group" "flow_logs" {
   name              = "/aws/vpc/flowlogs"
   retention_in_days = 365
-  kms_key_id        = "someKey"
 }
 
 resource "aws_iam_role" "flow_logs_role" {
