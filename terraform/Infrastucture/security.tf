@@ -224,7 +224,7 @@ resource "aws_kms_key" "cloudwatch" {
           "kms:CancelKeyDeletion"
         ]
 
-        Resource = aws_kms_key.cloudwatch.arn
+        Resource = "*"
       },
 
       {
@@ -243,7 +243,7 @@ resource "aws_kms_key" "cloudwatch" {
           "kms:DescribeKey"
         ]
 
-        Resource = aws_kms_key.cloudwatch.arn
+        Resource = "*"
       }
     ]
   })
