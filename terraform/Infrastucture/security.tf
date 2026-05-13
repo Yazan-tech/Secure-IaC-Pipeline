@@ -57,22 +57,6 @@ resource "aws_security_group" "ec2_sg" {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 5. SSH INGRESS RULE
-# ---------------------------------------------------------------------------------------------------------------------
-
-resource "aws_security_group_rule" "ec2_ssh_ingress" {
-  type              = "ingress"
-  description       = "Allow SSH access only from approved IP addresses"
-  from_port         = 22
-  to_port           = 22
-  protocol          = "tcp"
-
-  cidr_blocks = var.allowed_ssh_ips
-
-  security_group_id = aws_security_group.ec2_sg.id
-}
-
-# ---------------------------------------------------------------------------------------------------------------------
 # 6. HTTP INGRESS RULE
 # ---------------------------------------------------------------------------------------------------------------------
 
@@ -192,7 +176,7 @@ resource "aws_iam_role" "rds_monitoring" {
   })
 }
 
-resource "aws_iam_role_policy_attachment" "rds_monitoring" {
+resource "aws_iam_role_policy_attachment" "rds-monitoring-role-2" {
   role       = aws_iam_role.rds_monitoring.name
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole"
 }
@@ -211,8 +195,11 @@ resource "aws_kms_key" "cloudwatch" {
         Effect = "Allow"
 
         Principal = {
-          AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root"
-        }
+        AWS = [
+          "arn:aws:iam::583067667495:root",
+          "arn:aws:iam::583067667495:role/github-to-aws-ocid"
+        ]
+}
 
         Action = [
           "kms:DescribeKey",
@@ -221,7 +208,8 @@ resource "aws_kms_key" "cloudwatch" {
           "kms:CreateAlias",
           "kms:DeleteAlias",
           "kms:ScheduleKeyDeletion",
-          "kms:CancelKeyDeletion"
+          "kms:CancelKeyDeletion",
+          "kms:EnableKeyRotation"
         ]
 
         Resource = "*"
