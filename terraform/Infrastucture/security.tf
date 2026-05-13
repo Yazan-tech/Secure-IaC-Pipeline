@@ -237,7 +237,42 @@ resource "aws_kms_key" "cloudwatch_logs" {
 }
 
 data "aws_caller_identity" "current" {}
+resource "aws_iam_policy" "github_actions_kms" {
+  name        = "github-actions-kms-access"
+  description = "Allow GitHub Actions to manage KMS keys"
 
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "kms:GetKeyRotationStatus",
+          "kms:DescribeKey",
+          "kms:ListResourceTags",
+          "kms:GetKeyPolicy",
+          "kms:PutKeyPolicy",
+          "kms:EnableKeyRotation",
+          "kms:DisableKeyRotation",
+          "kms:CreateAlias",
+          "kms:DeleteAlias",
+          "kms:ScheduleKeyDeletion",
+          "kms:CancelKeyDeletion",
+          "kms:Encrypt",
+          "kms:Decrypt",
+          "kms:GenerateDataKey*",
+          "kms:ReEncrypt*"
+        ]
+        Resource = "arn:aws:kms:eu-central-1:583067667495:key/*"
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "github_actions_kms" {
+  role       = "github-to-aws-ocid"
+  policy_arn = aws_iam_policy.github_actions_kms.arn
+}
 resource "aws_kms_alias" "cloudwatch_logs" {
   name          = "alias/cloudwatch-logs-new"
   target_key_id = aws_kms_key.cloudwatch_logs.key_id
