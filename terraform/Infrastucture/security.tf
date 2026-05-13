@@ -74,7 +74,6 @@ resource "aws_security_group_rule" "ec2_http_ingress" {
   security_group_id = aws_security_group.ec2_sg.id
 }
 
-
 # ---------------------------------------------------------------------------------------------------------------------
 # 7. HTTPS INGRESS RULE
 # ---------------------------------------------------------------------------------------------------------------------
@@ -108,6 +107,7 @@ resource "aws_security_group_rule" "ec2_egress" {
 
   security_group_id = aws_security_group.ec2_sg.id
 }
+
 # ---------------------------------------------------------------------------------------------------------------------
 # 9. RDS SECURITY GROUP
 # ---------------------------------------------------------------------------------------------------------------------
@@ -156,9 +156,8 @@ resource "aws_security_group_rule" "rds_egress" {
   security_group_id = aws_security_group.rds_sg.id
 }
 
-
 # ---------------------------------------------------------------------------------------------------------------------
-# 12. IAM  Role for rds monitoring
+# 12. IAM ROLE FOR RDS MONITORING
 # ---------------------------------------------------------------------------------------------------------------------
 
 resource "aws_iam_role" "rds_monitoring" {
@@ -181,7 +180,11 @@ resource "aws_iam_role_policy_attachment" "rds-monitoring-role-2" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole"
 }
 
-resource "aws_kms_key" "cloudwatch_logs" {  
+# ---------------------------------------------------------------------------------------------------------------------
+# 13. KMS KEY FOR CLOUDWATCH LOGS (RENAMED TO AVOID CONFLICT)
+# ---------------------------------------------------------------------------------------------------------------------
+
+resource "aws_kms_key" "cloudwatch_logs" {
   description             = "KMS key for CloudWatch Logs"
   deletion_window_in_days = 7
   enable_key_rotation     = true
@@ -189,68 +192,53 @@ resource "aws_kms_key" "cloudwatch_logs" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
+
       {
         Sid    = "AllowRootAccount"
         Effect = "Allow"
+
         Principal = {
           AWS = "arn:aws:iam::583067667495:root"
         }
+
         Action   = "kms:*"
         Resource = "*"
       },
+
       {
         Sid    = "AllowGithubActionsRole"
         Effect = "Allow"
+
         Principal = {
           AWS = "arn:aws:iam::583067667495:role/github-to-aws-ocid"
         }
+
         Action = [
-          "kms:GetKeyRotationStatus",
           "kms:DescribeKey",
           "kms:GetKeyPolicy",
+          "kms:PutKeyPolicy",
+          "kms:GetKeyRotationStatus",
+          "kms:EnableKeyRotation",
+          "kms:DisableKeyRotation",
+          "kms:CreateAlias",
+          "kms:DeleteAlias",
+          "kms:ScheduleKeyDeletion",
+          "kms:CancelKeyDeletion",
           "kms:Encrypt",
           "kms:Decrypt",
           "kms:GenerateDataKey*",
           "kms:ReEncrypt*"
         ]
+
         Resource = "*"
       }
     ]
   })
 }
 
-resource "aws_kms_alias" "cloudwatch_logs" {
-  name          = "alias/cloudwatch-logs-new"  # 
-  target_key_id = aws_kms_key.cloudwatch_logs.key_id
-}
-resource "aws_iam_policy" "github_actions_kms" {
-  name        = "github-actions-kms-access"
-  description = "Allow GitHub Actions to read KMS key status"
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Effect = "Allow"
-        Action = [
-          "kms:GetKeyRotationStatus",
-          "kms:DescribeKey",
-          "kms:ListResourceTags",
-          "kms:GetKeyPolicy"
-        ]
-        Resource = "arn:aws:kms:eu-central-1:583067667495:key/*"
-      }
-    ]
-  })
-}
-
-resource "aws_iam_role_policy_attachment" "github_actions_kms" {
-  role       = "github-to-aws-ocid"  # 
-  policy_arn = aws_iam_policy.github_actions_kms.arn
-}
-
 data "aws_caller_identity" "current" {}
-resource "aws_kms_alias" "cloudwatch" {
-  name          = "alias/cloudwatch-logs"
-  target_key_id = aws_kms_key.cloudwatch.key_id
+
+resource "aws_kms_alias" "cloudwatch_logs" {
+  name          = "alias/cloudwatch-logs-new"
+  target_key_id = aws_kms_key.cloudwatch_logs.key_id
 }
