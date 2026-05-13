@@ -226,6 +226,31 @@ resource "aws_kms_key" "cloudwatch" {
     ]
   })
 }
+resource "aws_iam_policy" "github_actions_kms" {
+  name        = "github-actions-kms-access"
+  description = "Allow GitHub Actions to read KMS key status"
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "kms:GetKeyRotationStatus",
+          "kms:DescribeKey",
+          "kms:ListResourceTags",
+          "kms:GetKeyPolicy"
+        ]
+        Resource = "arn:aws:kms:eu-central-1:583067667495:key/*"
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "github_actions_kms" {
+  role       = "github-to-aws-ocid"  # ✅ نفس الاسم الفعلي في AWS
+  policy_arn = aws_iam_policy.github_actions_kms.arn
+}
 
 data "aws_caller_identity" "current" {}
 resource "aws_kms_alias" "cloudwatch" {
