@@ -191,44 +191,40 @@ resource "aws_kms_key" "cloudwatch" {
     Statement = [
 
       {
-        Sid    = "AllowRootAccountAdministration"
+        Sid    = "AllowRootAccount"
         Effect = "Allow"
 
         Principal = {
-        AWS = [
-          "arn:aws:iam::583067667495:root",
-          "arn:aws:iam::583067667495:role/github-to-aws-ocid"
-        ]
-}
+          AWS = "arn:aws:iam::583067667495:root"
+        }
+
+        Action = "kms:*"
+        Resource = "*"
+      },
+
+      {
+        Sid    = "AllowGithubActionsRole"
+        Effect = "Allow"
+
+        Principal = {
+          AWS = "arn:aws:iam::583067667495:role/github-to-aws-ocid"
+        }
 
         Action = [
           "kms:DescribeKey",
           "kms:GetKeyPolicy",
           "kms:PutKeyPolicy",
+          "kms:GetKeyRotationStatus",
+          "kms:EnableKeyRotation",
+          "kms:DisableKeyRotation",
           "kms:CreateAlias",
           "kms:DeleteAlias",
           "kms:ScheduleKeyDeletion",
           "kms:CancelKeyDeletion",
-          "kms:EnableKeyRotation"
-        ]
-
-        Resource = "*"
-      },
-
-      {
-        Sid    = "AllowCloudWatchLogsUsage"
-        Effect = "Allow"
-
-        Principal = {
-          Service = "logs.amazonaws.com"
-        }
-
-        Action = [
           "kms:Encrypt",
           "kms:Decrypt",
-          "kms:ReEncrypt*",
           "kms:GenerateDataKey*",
-          "kms:DescribeKey"
+          "kms:ReEncrypt*"
         ]
 
         Resource = "*"
