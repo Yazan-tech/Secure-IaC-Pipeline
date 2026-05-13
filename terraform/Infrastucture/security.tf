@@ -189,27 +189,22 @@ resource "aws_kms_key" "cloudwatch" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-
       {
         Sid    = "AllowRootAccount"
         Effect = "Allow"
-
         Principal = {
           AWS = "arn:aws:iam::583067667495:root"
         }
-
-        Action = "kms:*"
+        Action   = "kms:*"
         Resource = "*"
       },
-
       {
         Sid    = "AllowGithubActionsRole"
         Effect = "Allow"
-
         Principal = {
-          AWS = "arn:aws:iam::583067667495:role/github-to-aws-ocid"
+          
+          AWS = "arn:aws:iam::583067667495:role/github-to-aws-oidc"
         }
-
         Action = [
           "kms:DescribeKey",
           "kms:GetKeyPolicy",
@@ -226,12 +221,12 @@ resource "aws_kms_key" "cloudwatch" {
           "kms:GenerateDataKey*",
           "kms:ReEncrypt*"
         ]
-
         Resource = "*"
       }
     ]
   })
 }
+
 data "aws_caller_identity" "current" {}
 resource "aws_kms_alias" "cloudwatch" {
   name          = "alias/cloudwatch-logs"
