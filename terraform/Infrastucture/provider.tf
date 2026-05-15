@@ -1,10 +1,12 @@
 terraform {
+ 
   backend "s3" {
     bucket         = "tf-state-secure-pipeline-2026-yazan-alsadeh"
-    key            = "terraform/bootstrap/terraform.tfstate"
+    key            = "Infrastucture/terraform.tfstate"  
     region         = "eu-central-1"
-    dynamodb_table = "terraform-lock-table-yazan"
     encrypt        = true
+    dynamodb_table = "terraform-lock-table-yazan"
+  
   }
   required_providers {
     aws = {
