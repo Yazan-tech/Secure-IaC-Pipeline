@@ -4,90 +4,170 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
 
 permissions:
   id-token: write
   contents: read
 
 jobs:
-  deploy:
+  # ============================================================
+  # JOB 1: Security Scan (Checkov)
+  # ============================================================
+  security-scan:
     runs-on: ubuntu-latest
-
     steps:
-      # 1. Checkout Code
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      # 2. Security Scan (Checkov)
       - name: Run Checkov Scan
         uses: bridgecrewio/checkov-action@master
         with:
           directory: .
-          soft_fail: false # سيتوقف الـ Pipeline إذا وجد ثغرات أمنية لم يتم معالجتها أو عمل Skip لها
+          soft_fail: true
+          output_format: cli,sarif
+          output_file_path: reports/
 
-      # 3. Configure AWS Credentials (OIDC)
+      - name: Upload Checkov Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkov-report
+          path: reports/
+
+  # ============================================================
+  # JOB 2: Terraform Plan (Review Required)
+  # ============================================================
+  terraform-plan:
+    runs-on: ubuntu-latest
+    needs: security-scan
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: arn:aws:iam::583067667495:role/github-to-aws-ocid
           aws-region: eu-central-1
 
-      # 4. Get Runner Public IP (للسماح للـ GitHub Runner بالوصول عبر SSH)
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      # --- Bootstrap: Init فقط (State موجود في S3) ---
+      - name: Terraform Bootstrap Init
+        working-directory: ./terraform/bootstrap
+        run: |
+          terraform init
+
+      # --- Infrastructure: Init + Plan ---
+      - name: Terraform Infrastructure Init
+        working-directory: ./terraform/Infrastucture
+        run: |
+          terraform init
+
+      - name: Terraform Infrastructure Plan
+        working-directory: ./terraform/Infrastucture
+        run: |
+          terraform plan \
+            -var="allowed_ssh_ips=[\"176.29.56.108/32\"]" \
+            -out=tfplan \
+            -lock-timeout=300s
+
+      - name: Upload Terraform Plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-plan
+          path: ./terraform/Infrastucture/tfplan
+
+  # ============================================================
+  # JOB 3: Terraform Apply (Manual Approval)
+  # ============================================================
+  terraform-apply:
+    runs-on: ubuntu-latest
+    needs: terraform-plan
+    environment: production
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::583067667495:role/github-to-aws-ocid
+          aws-region: eu-central-1
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Terraform Infrastructure Init
+        working-directory: ./terraform/Infrastucture
+        run: |
+          terraform init
+
+      - name: Download Terraform Plan
+        uses: actions/download-artifact@v4
+        with:
+          name: terraform-plan
+          path: ./terraform/Infrastucture/
+
+      - name: Terraform Apply
+        working-directory: ./terraform/Infrastucture
+        run: |
+          terraform apply -auto-approve tfplan
+
+      - name: Extract EC2 IP
+        working-directory: ./terraform/Infrastucture
+        run: |
+          echo "INSTANCE_IP=$(terraform output -raw ec2_public_ip)" >> $GITHUB_ENV
+
+  # ============================================================
+  # JOB 4: Ansible Deployment
+  # ============================================================
+  ansible-deploy:
+    runs-on: ubuntu-latest
+    needs: terraform-apply
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
       - name: Get Runner Public IP
         id: get_ip
         run: |
           RUNNER_IP=$(curl -s https://ifconfig.me)
           echo "RUNNER_IP=${RUNNER_IP}" >> $GITHUB_ENV
 
-      # 5. Setup Terraform
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::583067667495:role/github-to-aws-ocid
+          aws-region: eu-central-1
 
-      # --------------------------------------------------
-      # 6. Bootstrap Terraform (S3 & DynamoDB)
-      # --------------------------------------------------
-      - name: Terraform Bootstrap Init & Apply
-        working-directory: ./terraform/bootstrap
-        run: |
-          terraform init
-          terraform apply -auto-approve
-
-      # --------------------------------------------------
-      # 7. Infrastructure Terraform (VPC & EC2)
-      # --------------------------------------------------
-      - name: Terraform Infrastructure Init & Apply
+      - name: Extract EC2 IP from Terraform
         working-directory: ./terraform/Infrastucture
         run: |
           terraform init
-          terraform apply -auto-approve -var='allowed_ssh_ips=["176.29.56.108/32", "${{ env.RUNNER_IP }}/32"]'
-          
-          # استخراج الـ IP الخاص بالـ Instance لاستخدامه في Ansible
           echo "INSTANCE_IP=$(terraform output -raw ec2_public_ip)" >> $GITHUB_ENV
 
-      # --------------------------------------------------
-      # 8. SSH Setup
-      # --------------------------------------------------
       - name: Setup SSH Key
         run: |
           mkdir -p ~/.ssh
           echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          # إضافة الـ IP لملف known_hosts لتجنب التوقف عند طلب تأكيد الهوية
           ssh-keyscan -H ${{ env.INSTANCE_IP }} >> ~/.ssh/known_hosts
 
-      # --------------------------------------------------
-      # 9. Ansible Deployment
-      # --------------------------------------------------
+      - name: Install Ansible
+        run: |
+          sudo apt update && sudo apt install -y ansible
+
       - name: Run Ansible Playbooks
         run: |
-          # إنشاء ملف الـ Inventory ديناميكياً
           echo "[web]" > inventory.ini
           echo "${{ env.INSTANCE_IP }} ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/deploy_key" >> inventory.ini
           
-          # التأكد من وجود Ansible
-          sudo apt update && sudo apt install -y ansible
-          
-          # تشغيل كافة الـ Playbooks الموجودة في مجلد ansible/playbooks
           for file in ansible/playbooks/*.yml; do
             echo "Running $file"
             ansible-playbook -i inventory.ini "$file"

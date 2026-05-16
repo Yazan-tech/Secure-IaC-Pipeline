@@ -1,6 +1,19 @@
 # Terraform
-.terraform/
 *.tfstate
-*.tfstate.backup
-*.exe
-crash.log
+*.tfstate.*
+.terraform/
+.terraform.lock.hcl
+
+# Secrets
+*.tfvars
+*.tfvars.json
+secrets.tf
+
+# Local files
+*.log
+*.backup
+
+# IDE
+.vscode/
+.idea/
+*.swp
