@@ -7,7 +7,7 @@
 # Secrets
 *.tfvars
 *.tfvars.json
-secrets.tf
+
 
 # Local files
 *.log

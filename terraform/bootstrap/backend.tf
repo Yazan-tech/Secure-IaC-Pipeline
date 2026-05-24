@@ -6,4 +6,15 @@ terraform {
     encrypt        = true
     dynamodb_table = "terraform-lock-table-yazan"
   }
+  
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "eu-central-1"
 }
