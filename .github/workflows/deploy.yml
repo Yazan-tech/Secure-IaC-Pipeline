@@ -40,7 +40,7 @@ jobs:
         id: extract_ip
         working-directory: ./terraform/Infrastucture
         run: |
-          INSTANCE_IP=$(terraform output -raw ec2_public_ip)
+          INSTANCE_IP=$(terraform output -raw server_ip)  
           echo "instance_ip=${INSTANCE_IP}" >> $GITHUB_OUTPUT
           echo "✅ EC2 IP: ${INSTANCE_IP}"
 
