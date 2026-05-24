@@ -145,6 +145,8 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::583067667495:role/github-to-aws-ocid
           aws-region: eu-central-1
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
 
       - name: Extract EC2 IP from Terraform
         working-directory: ./terraform/Infrastucture
