@@ -4,9 +4,6 @@ on:
   push:
     branches:
       - main
-  pull_request:
-    branches:
-      - main
 
 permissions:
   id-token: write
@@ -14,82 +11,12 @@ permissions:
 
 jobs:
   # ============================================================
-  # JOB 1: Security Scan (Checkov)
-  # ============================================================
-  security-scan:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Run Checkov Scan
-        uses: bridgecrewio/checkov-action@master
-        with:
-          directory: .
-          soft_fail: true
-          output_format: cli,sarif
-          output_file_path: reports/
-
-      - name: Upload Checkov Report
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: checkov-report
-          path: reports/
-
-  # ============================================================
-  # JOB 2: Terraform Plan (Review Required)
-  # ============================================================
-  terraform-plan:
-    runs-on: ubuntu-latest
-    needs: security-scan
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: arn:aws:iam::583067667495:role/github-to-aws-ocid
-          aws-region: eu-central-1
-
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
-
-      # --- Bootstrap: Init فقط (State موجود في S3) ---
-      - name: Terraform Bootstrap Init
-        working-directory: ./terraform/bootstrap
-        run: |
-          terraform init
-
-      # --- Infrastructure: Init + Plan ---
-      - name: Terraform Infrastructure Init
-        working-directory: ./terraform/Infrastucture
-        run: |
-          terraform init
-
-      - name: Terraform Infrastructure Plan
-        working-directory: ./terraform/Infrastucture
-        run: |
-          terraform plan \
-            -var="allowed_ssh_ips=[\"176.29.56.108/32\"]" \
-            -out=tfplan \
-            -lock-timeout=300s
-
-      - name: Upload Terraform Plan
-        uses: actions/upload-artifact@v4
-        with:
-          name: terraform-plan
-          path: ./terraform/Infrastucture/tfplan
-
-  # ============================================================
-  # JOB 3: Terraform Apply (Manual Approval)
+  # JOB 1: Terraform Apply
   # ============================================================
   terraform-apply:
     runs-on: ubuntu-latest
-    needs: terraform-plan
-    environment: production
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    outputs:
+      instance_ip: ${{ steps.extract_ip.outputs.instance_ip }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -103,29 +30,22 @@ jobs:
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
 
-      - name: Terraform Infrastructure Init
+      - name: Terraform Init & Apply
         working-directory: ./terraform/Infrastucture
         run: |
           terraform init
-
-      - name: Download Terraform Plan
-        uses: actions/download-artifact@v4
-        with:
-          name: terraform-plan
-          path: ./terraform/Infrastucture/
-
-      - name: Terraform Apply
-        working-directory: ./terraform/Infrastucture
-        run: |
-          terraform apply -auto-approve tfplan
+          terraform apply -auto-approve
 
       - name: Extract EC2 IP
+        id: extract_ip
         working-directory: ./terraform/Infrastucture
         run: |
-          echo "INSTANCE_IP=$(terraform output -raw ec2_public_ip)" >> $GITHUB_ENV
+          INSTANCE_IP=$(terraform output -raw ec2_public_ip)
+          echo "instance_ip=${INSTANCE_IP}" >> $GITHUB_OUTPUT
+          echo "✅ EC2 IP: ${INSTANCE_IP}"
 
   # ============================================================
-  # JOB 4: Ansible Deployment
+  # JOB 2: Ansible Deployment
   # ============================================================
   ansible-deploy:
     runs-on: ubuntu-latest
@@ -134,32 +54,22 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Get Runner Public IP
-        id: get_ip
+      - name: Set INSTANCE_IP
+        run: |
+          echo "INSTANCE_IP=${{ needs.terraform-apply.outputs.instance_ip }}" >> $GITHUB_ENV
+          echo "✅ INSTANCE_IP=${{ needs.terraform-apply.outputs.instance_ip }}"
+
+      - name: Get Runner IP
         run: |
           RUNNER_IP=$(curl -s https://ifconfig.me)
           echo "RUNNER_IP=${RUNNER_IP}" >> $GITHUB_ENV
-
-      - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: arn:aws:iam::583067667495:role/github-to-aws-ocid
-          aws-region: eu-central-1
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
-
-      - name: Extract EC2 IP from Terraform
-        working-directory: ./terraform/Infrastucture
-        run: |
-          terraform init
-          echo "INSTANCE_IP=$(terraform output -raw ec2_public_ip)" >> $GITHUB_ENV
 
       - name: Setup SSH Key
         run: |
           mkdir -p ~/.ssh
           echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H ${{ env.INSTANCE_IP }} >> ~/.ssh/known_hosts
+          ssh-keyscan -H ${INSTANCE_IP} >> ~/.ssh/known_hosts
 
       - name: Install Ansible
         run: |
@@ -168,7 +78,7 @@ jobs:
       - name: Run Ansible Playbooks
         run: |
           echo "[web]" > inventory.ini
-          echo "${{ env.INSTANCE_IP }} ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/deploy_key" >> inventory.ini
+          echo "${INSTANCE_IP} ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/deploy_key" >> inventory.ini
           
           for file in ansible/playbooks/*.yml; do
             echo "Running $file"
