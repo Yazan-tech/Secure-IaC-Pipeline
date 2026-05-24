@@ -65,13 +65,20 @@ jobs:
           echo "RUNNER_IP=${RUNNER_IP}" >> $GITHUB_ENV
 
       - name: Setup SSH Key
-        env:
-          ACTIONS_STEP_DEBUG: true
         run: |
           mkdir -p ~/.ssh
-          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
+          printf '%s\n' "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H ${INSTANCE_IP} >> ~/.ssh/known_hosts
+          
+         
+          echo "=== Key Info ==="
+          ssh-keygen -l -f ~/.ssh/deploy_key || echo "Invalid key format!"
+          
+         
+          ssh-keyscan -H "${INSTANCE_IP}" >> ~/.ssh/known_hosts 2>/dev/null || true
+          
+          
+          ssh -o StrictHostKeyChecking=yes -o BatchMode=yes -i ~/.ssh/deploy_key ec2-user@${INSTANCE_IP} "echo 'SSH OK'" || echo "SSH connection failed"
 
       - name: Install Ansible
         run: |
