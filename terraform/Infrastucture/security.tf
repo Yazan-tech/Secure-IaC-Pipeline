@@ -1,9 +1,3 @@
-# infrastructure/security.tf
-
-# ---------------------------------------------------------------------------------------------------------------------
-# 1. IAM ROLE FOR EC2
-# ---------------------------------------------------------------------------------------------------------------------
-
 resource "aws_iam_role" "ec2_role" {
   name = "EC2AppRole"
 
@@ -91,7 +85,23 @@ resource "aws_security_group_rule" "ec2_https_ingress" {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 8. EGRESS RULE
+# 8. SSH INGRESS RULE (DYNAMIC FROM RUNNER)
+# ---------------------------------------------------------------------------------------------------------------------
+
+resource "aws_security_group_rule" "ec2_ssh_ingress" {
+  type              = "ingress"
+  description       = "Allow SSH from GitHub Actions Runner"
+  from_port         = 22
+  to_port           = 22
+  protocol          = "tcp"
+
+  cidr_blocks = [var.runner_ip]
+
+  security_group_id = aws_security_group.ec2_sg.id
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# 9. EGRESS RULE
 # ---------------------------------------------------------------------------------------------------------------------
 
 resource "aws_security_group_rule" "ec2_egress" {
@@ -107,35 +117,9 @@ resource "aws_security_group_rule" "ec2_egress" {
 
   security_group_id = aws_security_group.ec2_sg.id
 }
-# ---------------------------------------------------------------------------------------------------------------------
-#  SSH SECURITY GROUP
-# ---------------------------------------------------------------------------------------------------------------------
 
-
-resource "aws_security_group" "ec2_sg" {
-  name = "ec2-ssh-security-group"
-  description = "Security group for EC2 instances allowing SSH"
-  vpc_id      = aws_vpc.main.id 
-  ingress {
-   from_port = 22
-   to_port = 22
-   protocol = "tcp"
-   cidr_blocks = [var.runner_ip]
-   description = "Allow SSH from GitHub Actions Runner"
-  }
-  egress {
-  from_port = 0
-  to_port = 0
-  protocol = "-1"
-  cidr_blocks = ["0.0.0.0/0"]
-  description = "Allow all outbound traffic"
-  }
-  tags = {
-    Name = "ec2-ssh-security-group"
-   }
- }
 # ---------------------------------------------------------------------------------------------------------------------
-# 9. RDS SECURITY GROUP
+# 10. RDS SECURITY GROUP
 # ---------------------------------------------------------------------------------------------------------------------
 
 resource "aws_security_group" "rds_sg" {
@@ -150,7 +134,7 @@ resource "aws_security_group" "rds_sg" {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 10. MYSQL INGRESS FROM EC2 ONLY
+# 11. MYSQL INGRESS FROM EC2 ONLY
 # ---------------------------------------------------------------------------------------------------------------------
 
 resource "aws_security_group_rule" "rds_mysql_ingress" {
@@ -165,7 +149,7 @@ resource "aws_security_group_rule" "rds_mysql_ingress" {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 11. OPTIONAL RDS EGRESS
+# 12. OPTIONAL RDS EGRESS
 # ---------------------------------------------------------------------------------------------------------------------
 
 resource "aws_security_group_rule" "rds_egress" {
@@ -183,7 +167,7 @@ resource "aws_security_group_rule" "rds_egress" {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 12. IAM ROLE FOR RDS MONITORING
+# 13. IAM ROLE FOR RDS MONITORING
 # ---------------------------------------------------------------------------------------------------------------------
 
 resource "aws_iam_role" "rds_monitoring" {
@@ -207,7 +191,7 @@ resource "aws_iam_role_policy_attachment" "rds-monitoring-role-2" {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 13. KMS KEY FOR CLOUDWATCH LOGS (RENAMED TO AVOID CONFLICT)
+# 14. KMS KEY FOR CLOUDWATCH LOGS
 # ---------------------------------------------------------------------------------------------------------------------
 
 resource "aws_kms_key" "cloudwatch_logs" {
@@ -218,27 +202,21 @@ resource "aws_kms_key" "cloudwatch_logs" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-
       {
         Sid    = "AllowRootAccount"
         Effect = "Allow"
-
         Principal = {
           AWS = "arn:aws:iam::583067667495:root"
         }
-
         Action   = "kms:*"
         Resource = "*"
       },
-
       {
         Sid    = "AllowGithubActionsRole"
         Effect = "Allow"
-
         Principal = {
           AWS = "arn:aws:iam::583067667495:role/github-to-aws-ocid"
         }
-
         Action = [
           "kms:DescribeKey",
           "kms:GetKeyPolicy",
@@ -255,7 +233,6 @@ resource "aws_kms_key" "cloudwatch_logs" {
           "kms:GenerateDataKey*",
           "kms:ReEncrypt*"
         ]
-
         Resource = "*"
       }
     ]
@@ -263,6 +240,7 @@ resource "aws_kms_key" "cloudwatch_logs" {
 }
 
 data "aws_caller_identity" "current" {}
+
 resource "aws_iam_policy" "github_actions_kms" {
   name        = "github-actions-kms-access"
   description = "Allow GitHub Actions to manage KMS keys"
@@ -299,6 +277,7 @@ resource "aws_iam_role_policy_attachment" "github_actions_kms" {
   role       = "github-to-aws-ocid"
   policy_arn = aws_iam_policy.github_actions_kms.arn
 }
+
 resource "aws_kms_alias" "cloudwatch_logs" {
   name          = "alias/cloudwatch-logs-new"
   target_key_id = aws_kms_key.cloudwatch_logs.key_id
