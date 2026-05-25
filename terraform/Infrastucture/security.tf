@@ -1,6 +1,3 @@
-# ============================================================
-# 1. IAM ROLE لـ EC2 (SSM + S3 + CloudWatch)
-# ============================================================
 resource "aws_iam_role" "ec2_role" {
   name = "EC2AppRole"
 
@@ -47,8 +44,23 @@ resource "aws_iam_instance_profile" "ec2_profile" {
 }
 
 # ============================================================
-# 4. EC2 SECURITY GROUP (بدون SSH)
+# 4. EC2 SECURITY GROUP (التعريف الأساسي)
 # ============================================================
+resource "aws_security_group" "ec2_sg" {
+  name        = "ec2-application-sg"
+  description = "Security group for EC2 application servers"
+  vpc_id      = aws_vpc.main.id
+
+  tags = {
+    Name        = "ec2-app-sg"
+    Environment = "Production"
+  }
+}
+
+# ============================================================
+# 5. EC2 SECURITY GROUP RULES
+# ============================================================
+
 # HTTP
 resource "aws_security_group_rule" "ec2_http_ingress" {
   type              = "ingress"
@@ -71,6 +83,17 @@ resource "aws_security_group_rule" "ec2_https_ingress" {
   security_group_id = aws_security_group.ec2_sg.id
 }
 
+# SSH (من الـ Runner فقط)
+resource "aws_security_group_rule" "ec2_ssh_ingress" {
+  type              = "ingress"
+  description       = "Allow SSH from GitHub Actions Runner"
+  from_port         = 22
+  to_port           = 22
+  protocol          = "tcp"
+  cidr_blocks       = ["176.29.163.89/32"]
+  security_group_id = aws_security_group.ec2_sg.id
+}
+
 # Egress
 resource "aws_security_group_rule" "ec2_egress" {
   type              = "egress"
@@ -83,7 +106,7 @@ resource "aws_security_group_rule" "ec2_egress" {
 }
 
 # ============================================================
-# 5. RDS SECURITY GROUP
+# 6. RDS SECURITY GROUP
 # ============================================================
 resource "aws_security_group" "rds_sg" {
   name        = "rds-database-sg"
@@ -119,7 +142,7 @@ resource "aws_security_group_rule" "rds_egress" {
 }
 
 # ============================================================
-# 6. IAM ROLE FOR RDS MONITORING
+# 7. IAM ROLE FOR RDS MONITORING
 # ============================================================
 resource "aws_iam_role" "rds_monitoring" {
   name = "rds-monitoring-role"
@@ -142,7 +165,7 @@ resource "aws_iam_role_policy_attachment" "rds_monitoring_policy" {
 }
 
 # ============================================================
-# 7. KMS KEY FOR CLOUDWATCH LOGS
+# 8. KMS KEY FOR CLOUDWATCH LOGS
 # ============================================================
 resource "aws_kms_key" "cloudwatch_logs" {
   description             = "KMS key for CloudWatch Logs"
