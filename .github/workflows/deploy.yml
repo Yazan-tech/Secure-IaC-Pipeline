@@ -58,7 +58,7 @@ jobs:
           exit 1
 
   # ============================================================
-  # JOB 2: Ansible Deployment via SSM
+  # JOB 2: Ansible Deployment via SSM (AWS CLI)
   # ============================================================
   ansible-deploy:
     runs-on: ubuntu-latest
@@ -71,26 +71,78 @@ jobs:
           role-to-assume: arn:aws:iam::583067667495:role/github-to-aws-ocid
           aws-region: eu-central-1
 
-      - name: Install Ansible + Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y python3-pip python3-venv
-          pip3 install --user ansible==9.5.1 boto3 botocore
-
-      - name: Install Ansible Collections
-        run: |
-          ansible-galaxy collection install community.aws==7.0.0
-
-      - name: Run Ansible via SSM
+      - name: Run Ansible via SSM (AWS CLI)
         env:
           INSTANCE_ID: ${{ needs.terraform-apply.outputs.instance_id }}
-          AWS_REGION: eu-central-1
         run: |
-          export PATH="$HOME/.local/bin:$PATH"
-          export ANSIBLE_PYTHON_INTERPRETER=/usr/bin/python3
-          export ANSIBLE_DEPRECATION_WARNINGS=False
+          # 1. نصّب Ansible على الـ Instance
+          echo "📦 Installing Ansible on instance..."
+          COMMAND_ID_1=$(aws ssm send-command \
+            --instance-ids "${INSTANCE_ID}" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Install Ansible dependencies" \
+            --parameters 'commands=[
+              "apt-get update",
+              "apt-get install -y ansible git python3-pip python3-venv",
+              "pip3 install boto3 botocore",
+              "mkdir -p /opt/ansible"
+            ]' \
+            --region eu-central-1 \
+            --query "Command.CommandId" \
+            --output text)
           
-          echo "[web]" > inventory.ini
-          echo "${INSTANCE_ID} ansible_connection=community.aws.aws_ssm ansible_aws_ssm_instance_id=${INSTANCE_ID} ansible_aws_ssm_region=${AWS_REGION} ansible_python_interpreter=/usr/bin/python3" >> inventory.ini
+          echo "⏳ Waiting for install command: $COMMAND_ID_1"
+          aws ssm wait command-executed --command-id "$COMMAND_ID_1" --instance-id "${INSTANCE_ID}" --region eu-central-1
+          echo "✅ Ansible installed"
+
+          # 2. رفع playbook files (base64 encoding)
+          echo "📤 Uploading playbook files..."
+          PLAYBOOK_CONTENT=$(base64 -w0 ansible/playbooks/00-base-setup.yml)
           
-          ansible-playbook -i inventory.ini ansible/playbooks/00-base-setup.yml
+          COMMAND_ID_2=$(aws ssm send-command \
+            --instance-ids "${INSTANCE_ID}" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Create playbook directory" \
+            --parameters "commands=[
+              \"mkdir -p /opt/ansible/playbooks\"
+            ]" \
+            --region eu-central-1 \
+            --query "Command.CommandId" \
+            --output text)
+          
+          aws ssm wait command-executed --command-id "$COMMAND_ID_2" --instance-id "${INSTANCE_ID}" --region eu-central-1
+
+          # 3. رفع الملف باستخدام SSM Parameter Store
+          echo "📤 Uploading playbook content..."
+          aws ssm put-parameter \
+            --name "/ansible/playbook" \
+            --type "SecureString" \
+            --value "$PLAYBOOK_CONTENT" \
+            --overwrite \
+            --region eu-central-1 || true
+
+          # 4. استخراج الملف وتشغيله
+          echo "🚀 Running playbook..."
+          COMMAND_ID_3=$(aws ssm send-command \
+            --instance-ids "${INSTANCE_ID}" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Run Ansible playbook" \
+            --parameters 'commands=[
+              "aws ssm get-parameter --name /ansible/playbook --with-decryption --query Parameter.Value --output text --region eu-central-1 | base64 -d > /opt/ansible/playbooks/00-base-setup.yml",
+              "cd /opt/ansible && ansible-playbook playbooks/00-base-setup.yml -c local -i localhost, -v"
+            ]' \
+            --region eu-central-1 \
+            --query "Command.CommandId" \
+            --output text)
+
+          echo "⏳ Waiting for playbook execution: $COMMAND_ID_3"
+          aws ssm wait command-executed --command-id "$COMMAND_ID_3" --instance-id "${INSTANCE_ID}" --region eu-central-1
+          
+          # 5. عرض النتائج
+          echo "📊 Execution Results:"
+          aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID_3" \
+            --instance-id "${INSTANCE_ID}" \
+            --region eu-central-1
+          
+          echo "✅ Playbook execution completed!"
