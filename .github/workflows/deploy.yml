@@ -39,12 +39,14 @@ jobs:
         with:
           name: checkov-report
           path: reports/
+          overwrite: true
 
       - name: Upload Checkov Report
         uses: actions/upload-artifact@v4
         with:
           name: checkov-report
           path: reports/checkov.sarif/
+          overwrite: true
           if-no-files-found: warn
   # ============================================================
   # JOB 1: Terraform Apply
