@@ -5,9 +5,8 @@ resource "aws_instance" "app" {
   ami                  = "ami-0faab6bdbac9486fb" # Ubuntu 24.04
   instance_type        = var.instance_type
   subnet_id            = aws_subnet.public.id
-  iam_instance_profile = aws_iam_instance_profile.ec2_profile.name
-  vpc_security_group_ids = [aws_security_group.ec2_sg.id]
-  
+  iam_instance_profile = aws_iam_instance_profile.ec2_profile.name 
+  vpc_security_group_ids = [aws_security_group.ec2_sg.id]              
   ebs_optimized = true
   monitoring    = true
 

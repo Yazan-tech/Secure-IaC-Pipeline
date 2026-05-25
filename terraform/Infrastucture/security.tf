@@ -1,3 +1,6 @@
+# ============================================================
+# 1. IAM ROLE لـ EC2 (SSM + S3 + CloudWatch)
+# ============================================================
 resource "aws_iam_role" "ec2_role" {
   name = "EC2AppRole"
 
@@ -17,31 +20,38 @@ resource "aws_iam_role" "ec2_role" {
   }
 }
 
-# ---------------------------------------------------------------------------------------------------------------------
-# 2. IAM POLICY ATTACHMENT (LEAST PRIVILEGE)
-# ---------------------------------------------------------------------------------------------------------------------
-
+# ============================================================
+# 2. IAM POLICY ATTACHMENTS
+# ============================================================
 resource "aws_iam_role_policy_attachment" "s3_readonly_access" {
   role       = aws_iam_role.ec2_role.name
   policy_arn = "arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess"
 }
 
-# ---------------------------------------------------------------------------------------------------------------------
-# 3. IAM INSTANCE PROFILE
-# ---------------------------------------------------------------------------------------------------------------------
+resource "aws_iam_role_policy_attachment" "ssm_policy" {
+  role       = aws_iam_role.ec2_role.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
 
+resource "aws_iam_role_policy_attachment" "cloudwatch_policy" {
+  role       = aws_iam_role.ec2_role.name
+  policy_arn = "arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"
+}
+
+# ============================================================
+# 3. IAM INSTANCE PROFILE
+# ============================================================
 resource "aws_iam_instance_profile" "ec2_profile" {
   name = "EC2-Profile-2026"
   role = aws_iam_role.ec2_role.name
 }
 
-# ---------------------------------------------------------------------------------------------------------------------
-# 4. EC2 SECURITY GROUP
-# ---------------------------------------------------------------------------------------------------------------------
-
+# ============================================================
+# 4. EC2 SECURITY GROUP (بدون SSH)
+# ============================================================
 resource "aws_security_group" "ec2_sg" {
   name        = "ec2-application-sg"
-  description = "Security group for EC2 application servers"
+  description = "Security group for EC2 application servers — no SSH"
   vpc_id      = aws_vpc.main.id
 
   tags = {
@@ -50,123 +60,42 @@ resource "aws_security_group" "ec2_sg" {
   }
 }
 
-# ---------------------------------------------------------------------------------------------------------------------
-# 6. HTTP INGRESS RULE
-# ---------------------------------------------------------------------------------------------------------------------
-
+# HTTP
 resource "aws_security_group_rule" "ec2_http_ingress" {
-  #checkov:skip=CKV_AWS_260:Public HTTP access is intentionally allowed for web application access
-
   type              = "ingress"
   description       = "Allow HTTP traffic"
   from_port         = 80
   to_port           = 80
   protocol          = "tcp"
-
-  cidr_blocks = ["0.0.0.0/0"]
-
+  cidr_blocks       = ["0.0.0.0/0"]
   security_group_id = aws_security_group.ec2_sg.id
 }
 
-# ---------------------------------------------------------------------------------------------------------------------
-# 7. HTTPS INGRESS RULE
-# ---------------------------------------------------------------------------------------------------------------------
-
-resource "aws_security_group" "ec2_sg" {
-  name        = "ec2-sg"
-  description = "Security group for EC2 — no SSH"
-  vpc_id      = aws_vpc.main.id
-
-  # HTTP
-  ingress {
-    from_port   = 80
-    to_port     = 80
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-    description = "HTTP"
-  }
-
-  # HTTPS
-  ingress {
-    from_port   = 443
-    to_port     = 443
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-    description = "HTTPS"
-  }
-
-  # Egress كامل
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-    description = "All outbound"
-  }
-
-  tags = {
-    Name = "ec2-sg"
-  }
+# HTTPS
+resource "aws_security_group_rule" "ec2_https_ingress" {
+  type              = "ingress"
+  description       = "Allow HTTPS traffic"
+  from_port         = 443
+  to_port           = 443
+  protocol          = "tcp"
+  cidr_blocks       = ["0.0.0.0/0"]
+  security_group_id = aws_security_group.ec2_sg.id
 }
 
-# ---------------------------------------------------------------------------------------------------------------------
-# # ============================================================
-# IAM Role + Instance Profile لـ SSM
-# ============================================================
-# ---------------------------------------------------------------------------------------------------------------------
-resource "aws_iam_role" "ec2_ssm_role" {
-  name = "ec2-ssm-role"
-
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Action = "sts:AssumeRole"
-      Effect = "Allow"
-      Principal = {
-        Service = "ec2.amazonaws.com"
-      }
-    }]
-  })
-}
-
-resource "aws_iam_role_policy_attachment" "ssm_policy" {
-  role       = aws_iam_role.ec2_ssm_role.name
-  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
-}
-
-resource "aws_iam_role_policy_attachment" "cloudwatch_policy" {
-  role       = aws_iam_role.ec2_ssm_role.name
-  policy_arn = "arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"
-}
-
-resource "aws_iam_instance_profile" "ec2_profile" {
-  name = "ec2-ssm-profile"
-  role = aws_iam_role.ec2_ssm_role.name
-}
-
-
-# ---------------------------------------------------------------------------------------------------------------------
-# 9. EGRESS RULE
-# ---------------------------------------------------------------------------------------------------------------------
-
+# Egress
 resource "aws_security_group_rule" "ec2_egress" {
-  #checkov:skip=CKV_AWS_382:Outbound internet access is required for EC2 updates and package downloads
-
   type              = "egress"
   description       = "Allow outbound internet access"
   from_port         = 0
   to_port           = 0
   protocol          = "-1"
-
-  cidr_blocks = ["0.0.0.0/0"]
-
+  cidr_blocks       = ["0.0.0.0/0"]
   security_group_id = aws_security_group.ec2_sg.id
 }
 
-# ---------------------------------------------------------------------------------------------------------------------
-# 10. RDS SECURITY GROUP
-# ---------------------------------------------------------------------------------------------------------------------
-
+# ============================================================
+# 5. RDS SECURITY GROUP
+# ============================================================
 resource "aws_security_group" "rds_sg" {
   name        = "rds-database-sg"
   description = "Security group for RDS database"
@@ -178,43 +107,31 @@ resource "aws_security_group" "rds_sg" {
   }
 }
 
-# ---------------------------------------------------------------------------------------------------------------------
-# 11. MYSQL INGRESS FROM EC2 ONLY
-# ---------------------------------------------------------------------------------------------------------------------
-
+# MySQL من EC2 فقط
 resource "aws_security_group_rule" "rds_mysql_ingress" {
   type                     = "ingress"
   description              = "Allow MySQL access only from EC2 application layer"
   from_port                = 3306
   to_port                  = 3306
   protocol                 = "tcp"
-
   source_security_group_id = aws_security_group.ec2_sg.id
   security_group_id        = aws_security_group.rds_sg.id
 }
 
-# ---------------------------------------------------------------------------------------------------------------------
-# 12. OPTIONAL RDS EGRESS
-# ---------------------------------------------------------------------------------------------------------------------
-
+# RDS Egress
 resource "aws_security_group_rule" "rds_egress" {
-  #checkov:skip=CKV_AWS_382:RDS outbound access is intentionally enabled
-
   type              = "egress"
   description       = "Allow outbound traffic from RDS"
   from_port         = 0
   to_port           = 0
   protocol          = "-1"
-
-  cidr_blocks = ["0.0.0.0/0"]
-
+  cidr_blocks       = ["0.0.0.0/0"]
   security_group_id = aws_security_group.rds_sg.id
 }
 
-# ---------------------------------------------------------------------------------------------------------------------
-# 13. IAM ROLE FOR RDS MONITORING
-# ---------------------------------------------------------------------------------------------------------------------
-
+# ============================================================
+# 6. IAM ROLE FOR RDS MONITORING
+# ============================================================
 resource "aws_iam_role" "rds_monitoring" {
   name = "rds-monitoring-role"
 
@@ -230,15 +147,14 @@ resource "aws_iam_role" "rds_monitoring" {
   })
 }
 
-resource "aws_iam_role_policy_attachment" "rds-monitoring-role-2" {
+resource "aws_iam_role_policy_attachment" "rds_monitoring_policy" {
   role       = aws_iam_role.rds_monitoring.name
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole"
 }
 
-# ---------------------------------------------------------------------------------------------------------------------
-# 14. KMS KEY FOR CLOUDWATCH LOGS
-# ---------------------------------------------------------------------------------------------------------------------
-
+# ============================================================
+# 7. KMS KEY FOR CLOUDWATCH LOGS
+# ============================================================
 resource "aws_kms_key" "cloudwatch_logs" {
   description             = "KMS key for CloudWatch Logs"
   deletion_window_in_days = 7
@@ -284,6 +200,11 @@ resource "aws_kms_key" "cloudwatch_logs" {
   })
 }
 
+resource "aws_kms_alias" "cloudwatch_logs" {
+  name          = "alias/cloudwatch-logs-new"
+  target_key_id = aws_kms_key.cloudwatch_logs.key_id
+}
+
 data "aws_caller_identity" "current" {}
 
 resource "aws_iam_policy" "github_actions_kms" {
@@ -321,9 +242,4 @@ resource "aws_iam_policy" "github_actions_kms" {
 resource "aws_iam_role_policy_attachment" "github_actions_kms" {
   role       = "github-to-aws-ocid"
   policy_arn = aws_iam_policy.github_actions_kms.arn
-}
-
-resource "aws_kms_alias" "cloudwatch_logs" {
-  name          = "alias/cloudwatch-logs-new"
-  target_key_id = aws_kms_key.cloudwatch_logs.key_id
 }
