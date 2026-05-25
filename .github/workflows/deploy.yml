@@ -30,7 +30,7 @@ jobs:
         working-directory: ./terraform/Infrastucture
         run: |
           terraform init
-          terraform apply -auto-approve
+          terraform apply -auto-approve -input=false
 
       - name: Extract Instance ID
         id: extract
@@ -46,7 +46,7 @@ jobs:
           echo "Waiting for instance $INSTANCE_ID to be online in SSM..."
           
           for i in {1..30}; do
-            STATUS=$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$INSTANCE_ID" --query "InstanceInformationList[0].PingStatus" --output text)
+            STATUS=$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$INSTANCE_ID" --query "InstanceInformationList[0].PingStatus" --output text 2>/dev/null || echo "NotFound")
             if [ "$STATUS" == "Online" ]; then
               echo "✅ Instance is Online and ready for SSM!"
               exit 0
@@ -71,28 +71,26 @@ jobs:
           role-to-assume: arn:aws:iam::583067667495:role/github-to-aws-ocid
           aws-region: eu-central-1
 
-      - name: Install Ansible + AWS Plugin (Fixed Environment)
+      - name: Install Ansible + Dependencies
         run: |
-          
-          pipx inject ansible-core boto3 botocore || pipx inject ansible boto3 botocore
-          
-          
           sudo apt-get update
-          sudo apt-get install -y python3-pip
-          pip3 install boto3 botocore
+          sudo apt-get install -y python3-pip python3-venv
+          pip3 install --user ansible==9.5.1 boto3 botocore
 
       - name: Install Ansible Collections
         run: |
-          ansible-galaxy collection install community.aws
+          ansible-galaxy collection install community.aws==7.0.0
 
       - name: Run Ansible via SSM
         env:
           INSTANCE_ID: ${{ needs.terraform-apply.outputs.instance_id }}
+          AWS_REGION: eu-central-1
         run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          export ANSIBLE_PYTHON_INTERPRETER=/usr/bin/python3
+          export ANSIBLE_DEPRECATION_WARNINGS=False
           
           echo "[web]" > inventory.ini
-          echo "${INSTANCE_ID} ansible_connection=community.aws.aws_ssm ansible_aws_ssm_instance_id=${INSTANCE_ID} ansible_aws_ssm_region=eu-central-1 ansible_python_interpreter=/usr/bin/python3" >> inventory.ini
+          echo "${INSTANCE_ID} ansible_connection=community.aws.aws_ssm ansible_aws_ssm_instance_id=${INSTANCE_ID} ansible_aws_ssm_region=${AWS_REGION} ansible_python_interpreter=/usr/bin/python3" >> inventory.ini
           
-         
-          export ANSIBLE_PYTHON_INTERPRETER=auto_silent
           ansible-playbook -i inventory.ini ansible/playbooks/00-base-setup.yml
