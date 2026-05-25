@@ -32,10 +32,9 @@ jobs:
         id: get_runner_ip
         run: |
           RUNNER_IP=$(curl -s https://ifconfig.me )
-          echo
-          runner_ip = "${RUNNER_IP}/32"
+          # حذفنا السطر المسبب للخطأ أو صححناه بإزالة المسافات
           echo "runner_ip = \"${RUNNER_IP}/32\"" > runner.tfvars
-          echo "runner_ip=$(echo ${RUNNER_IP}/32)" >> "$GITHUB_OUTPUT"
+          echo "runner_ip=${RUNNER_IP}/32" >> "$GITHUB_OUTPUT"
 
 
       - name: Setup Terraform
