@@ -68,7 +68,7 @@ resource "aws_security_group_rule" "ec2_http_ingress" {
   from_port         = 80
   to_port           = 80
   protocol          = "tcp"
-  cidr_blocks       = ["0.0.0.0/0"]
+  cidr_blocks       = ["176.29.163.89/32"]
   security_group_id = aws_security_group.ec2_sg.id
 }
 
@@ -79,7 +79,7 @@ resource "aws_security_group_rule" "ec2_https_ingress" {
   from_port         = 443
   to_port           = 443
   protocol          = "tcp"
-  cidr_blocks       = ["0.0.0.0/0"]
+  cidr_blocks       = ["176.29.163.89/32"]
   security_group_id = aws_security_group.ec2_sg.id
 }
 
@@ -98,10 +98,10 @@ resource "aws_security_group_rule" "ec2_ssh_ingress" {
 resource "aws_security_group_rule" "ec2_egress" {
   type              = "egress"
   description       = "Allow outbound internet access"
-  from_port         = 0
-  to_port           = 0
+  from_port         = 22    
+  to_port           = 22
   protocol          = "-1"
-  cidr_blocks       = ["0.0.0.0/0"]
+  cidr_blocks       = ["176.29.163.89/32"]
   security_group_id = aws_security_group.ec2_sg.id
 }
 
@@ -135,9 +135,9 @@ resource "aws_security_group_rule" "rds_egress" {
   type              = "egress"
   description       = "Allow outbound traffic from RDS"
   from_port         = 0
-  to_port           = 0
+  to_port           = 65535
   protocol          = "-1"
-  cidr_blocks       = ["0.0.0.0/0"]
+  cidr_blocks       = ["176.29.163.89/32"]
   security_group_id = aws_security_group.rds_sg.id
 }
 
