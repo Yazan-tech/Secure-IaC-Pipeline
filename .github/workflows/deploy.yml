@@ -7,8 +7,38 @@ on:
 permissions:
   id-token: write
   contents: read
-
+  security-events: write  # mandatory for uploading Checkov results to GitHub Security
 jobs:
+
+  # ============================================================
+  # JOB 0: Security Scan (Checkov)
+  # ============================================================
+  checkov-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Checkov
+        uses: bridgecrewio/checkov-action@master
+        with:
+          directory: ./terraform
+          framework: terraform
+          output_format: sarif
+          output_file_path: reports/checkov.sarif
+          soft_fail: true  # ⭐ true = يكمل حتى لو فيه violations
+
+      - name: Upload Checkov Report
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: checkov-report
+          path: reports/
+
+      - name: Upload to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: reports/checkov.sarif
   # ============================================================
   # JOB 1: Terraform Apply
   # ============================================================
