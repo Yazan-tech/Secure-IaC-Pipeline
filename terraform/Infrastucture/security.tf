@@ -44,7 +44,7 @@ resource "aws_iam_instance_profile" "ec2_profile" {
 }
 
 # ============================================================
-# 4. EC2 SECURITY GROUP (التعريف الأساسي)
+# 4. EC2 SECURITY GROUP 
 # ============================================================
 resource "aws_security_group" "ec2_sg" {
   name        = "ec2-application-sg"
@@ -83,7 +83,7 @@ resource "aws_security_group_rule" "ec2_https_ingress" {
   security_group_id = aws_security_group.ec2_sg.id
 }
 
-# SSH (من الـ Runner فقط)
+#edit the ssh to be run through GitHub Actions Runner IP only
 resource "aws_security_group_rule" "ec2_ssh_ingress" {
   type              = "ingress"
   description       = "Allow SSH from GitHub Actions Runner"
@@ -119,7 +119,7 @@ resource "aws_security_group" "rds_sg" {
   }
 }
 
-# MySQL من EC2 فقط
+# Mysql Ingress - Only from EC2 SG
 resource "aws_security_group_rule" "rds_mysql_ingress" {
   type                     = "ingress"
   description              = "Allow MySQL access only from EC2 application layer"

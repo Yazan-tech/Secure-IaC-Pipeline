@@ -1,4 +1,3 @@
-# main.tf
 resource "aws_s3_bucket" "terraform_state" {
   bucket        = "tf-state-secure-pipeline-2026-yazan-alsadeh"
   force_destroy = true  
