@@ -25,22 +25,22 @@ resource "aws_instance" "app" {
 
   # ✅ SSM Agent + Ansible dependencies
   user_data = <<-EOF
-    #!/bin/bash
-    set -e
-    
-    # SSM Agent
-    snap install amazon-ssm-agent --classic
-    systemctl enable amazon-ssm-agent
-    systemctl start amazon-ssm-agent
-    
-    # Ansible dependencies
-    apt-get update
-    apt-get install -y python3 python3-pip
-    pip3 install ansible boto3 botocore
-    
-    # CloudWatch Agent
-    wget https://s3.amazonaws.com/amazoncloudwatch-agent/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb
-    dpkg -i amazon-cloudwatch-agent.deb || true
+   #!/bin/bash
+  set -e
+  
+  # SSM Agent
+  snap install amazon-ssm-agent --classic
+  systemctl enable amazon-ssm-agent
+  systemctl start amazon-ssm-agent
+  
+  # Python + Ansible dependencies
+  apt-get update
+  apt-get install -y python3 python3-pip
+  pip3 install boto3 botocore
+  
+  # CloudWatch Agent
+  wget https://s3.amazonaws.com/amazoncloudwatch-agent/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb
+  dpkg -i amazon-cloudwatch-agent.deb || true
   EOF
 }
 
