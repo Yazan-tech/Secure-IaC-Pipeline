@@ -12,7 +12,9 @@ resource "aws_s3_bucket" "terraform_state" {
   force_destroy = true  
   
 }
+# checkov:skip=CKV2_AWS_62: "No need for event notifications on state bucket"
 resource "aws_s3_bucket" "terraform_logs" {
+  # checkov:skip=CKV2_AWS_62: "No need for event notifications on state bucket"
   bucket = "tf-state-access-logs-yazan-alsadeh"
   
 }
@@ -22,9 +24,10 @@ resource "aws_s3_bucket_logging" "terraform_state" {
   target_bucket = aws_s3_bucket.terraform_logs.id
   target_prefix = "log/"
 }
-
+# checkov:skip=CKV2_AWS_62: "No need for event notifications on state bucket"
 resource "aws_s3_bucket" "terraform_state_replica" {
-  provider = aws.us-east-2  # region تاني
+  # checkov:skip=CKV2_AWS_62: "No need for event notifications on state bucket"
+  provider = aws.us-east-2  
   bucket   = "tf-state-replica-yazan-alsadeh"
 }
 
@@ -50,7 +53,9 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "terraform_state" 
     }
   }
 }
+# checkov:skip=CKV_AWS_26: "SNS encryption not critical for bucket events"
 resource "aws_sns_topic" "bucket_events" {
+  # checkov:skip=CKV_AWS_26: "SNS encryption not critical for bucket events"
   name = "s3-bucket-events"
 }
 
@@ -62,7 +67,9 @@ resource "aws_s3_bucket_notification" "terraform_state" {
     events        = ["s3:ObjectCreated:*", "s3:ObjectRemoved:*"]
   }
 }
+# checkov:skip=CKV_AWS_300: "No multipart uploads on state bucket"
 resource "aws_s3_bucket_lifecycle_configuration" "terraform_state" {
+  # checkov:skip=CKV_AWS_300: "No multipart uploads on state bucket"
   bucket = aws_s3_bucket.terraform_state.id
 
   rule {

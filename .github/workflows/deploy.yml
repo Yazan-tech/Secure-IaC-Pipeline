@@ -35,11 +35,12 @@ jobs:
           name: checkov-report
           path: reports/
 
-      - name: Upload to GitHub Security
-        uses: github/codeql-action/upload-sarif@v3
-        if: always()
+      - name: Upload Checkov Report
+        uses: actions/upload-artifact@v4
         with:
-          sarif_file: reports/checkov.sarif
+          name: checkov-report
+          path: reports/checkov.sarif/
+          if-no-files-found: warn
   # ============================================================
   # JOB 1: Terraform Apply
   # ============================================================

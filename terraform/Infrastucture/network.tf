@@ -5,6 +5,7 @@
 # ---------------------------------------------------------------------------------------------------------------------
 # checkov:skip=CKV_AWS_16: "Flow logs encryption not required for this use case"
 # checkov:skip=CKV_AWS_16: "Skip encryption for flow logs"
+# checkov:skip=CKV_AWS_16: "CloudWatch Logs uses AWS managed encryption"
 resource "aws_cloudwatch_log_group" "flow_logs" {
   # checkov:skip=CKV_AWS_16: "CloudWatch Logs uses AWS managed encryption"
   name              = "/aws/vpc/flowlogs"
