@@ -49,17 +49,6 @@ resource "aws_iam_instance_profile" "ec2_profile" {
 # ============================================================
 # 4. EC2 SECURITY GROUP (بدون SSH)
 # ============================================================
-resource "aws_security_group" "ec2_sg" {
-  name        = "ec2-application-sg"
-  description = "Security group for EC2 application servers — no SSH"
-  vpc_id      = aws_vpc.main.id
-
-  tags = {
-    Name        = "ec2-app-sg"
-    Environment = "Production"
-  }
-}
-
 # HTTP
 resource "aws_security_group_rule" "ec2_http_ingress" {
   type              = "ingress"
