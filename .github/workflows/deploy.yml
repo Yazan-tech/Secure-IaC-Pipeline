@@ -44,7 +44,7 @@ jobs:
         run: |
           INSTANCE_ID="${{ steps.extract.outputs.instance_id }}"
           echo "Waiting for instance $INSTANCE_ID to be online in SSM..."
-          # سنحاول لمدة 5 دقائق تقريباً (30 محاولة كل 10 ثوانٍ)
+          
           for i in {1..30}; do
             STATUS=$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$INSTANCE_ID" --query "InstanceInformationList[0].PingStatus" --output text)
             if [ "$STATUS" == "Online" ]; then
@@ -71,10 +71,14 @@ jobs:
           role-to-assume: arn:aws:iam::583067667495:role/github-to-aws-ocid
           aws-region: eu-central-1
 
-      - name: Install Ansible + AWS Plugin
+      - name: Install Ansible + AWS Plugin (Fixed Environment)
         run: |
+          
+          pipx inject ansible-core boto3 botocore || pipx inject ansible boto3 botocore
+          
+          
           sudo apt-get update
-          sudo apt-get install -y ansible python3-pip
+          sudo apt-get install -y python3-pip
           pip3 install boto3 botocore
 
       - name: Install Ansible Collections
@@ -85,9 +89,10 @@ jobs:
         env:
           INSTANCE_ID: ${{ needs.terraform-apply.outputs.instance_id }}
         run: |
-          # أنشئ inventory لـ SSM
+          
           echo "[web]" > inventory.ini
           echo "${INSTANCE_ID} ansible_connection=community.aws.aws_ssm ansible_aws_ssm_instance_id=${INSTANCE_ID} ansible_aws_ssm_region=eu-central-1 ansible_python_interpreter=/usr/bin/python3" >> inventory.ini
           
-          # شغل Ansible
+         
+          export ANSIBLE_PYTHON_INTERPRETER=auto_silent
           ansible-playbook -i inventory.ini ansible/playbooks/00-base-setup.yml
