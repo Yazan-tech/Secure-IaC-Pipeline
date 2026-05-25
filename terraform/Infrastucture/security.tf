@@ -72,33 +72,78 @@ resource "aws_security_group_rule" "ec2_http_ingress" {
 # 7. HTTPS INGRESS RULE
 # ---------------------------------------------------------------------------------------------------------------------
 
-resource "aws_security_group_rule" "ec2_https_ingress" {
-  type              = "ingress"
-  description       = "Allow HTTPS traffic"
-  from_port         = 443
-  to_port           = 443
-  protocol          = "tcp"
+resource "aws_security_group" "ec2_sg" {
+  name        = "ec2-sg"
+  description = "Security group for EC2 — no SSH"
+  vpc_id      = aws_vpc.main.id
 
-  cidr_blocks = ["0.0.0.0/0"]
+  # HTTP
+  ingress {
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+    description = "HTTP"
+  }
 
-  security_group_id = aws_security_group.ec2_sg.id
+  # HTTPS
+  ingress {
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+    description = "HTTPS"
+  }
+
+  # Egress كامل
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+    description = "All outbound"
+  }
+
+  tags = {
+    Name = "ec2-sg"
+  }
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 8. SSH INGRESS RULE (DYNAMIC FROM RUNNER)
+# # ============================================================
+# IAM Role + Instance Profile لـ SSM
+# ============================================================
 # ---------------------------------------------------------------------------------------------------------------------
+resource "aws_iam_role" "ec2_ssm_role" {
+  name = "ec2-ssm-role"
 
-resource "aws_security_group_rule" "ec2_ssh_ingress" {
-  type              = "ingress"
-  description       = "Allow SSH from GitHub Actions Runner"
-  from_port         = 22
-  to_port           = 22
-  protocol          = "tcp"
-
-  cidr_blocks = [var.runner_ip]
-
-  security_group_id = aws_security_group.ec2_sg.id
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Action = "sts:AssumeRole"
+      Effect = "Allow"
+      Principal = {
+        Service = "ec2.amazonaws.com"
+      }
+    }]
+  })
 }
+
+resource "aws_iam_role_policy_attachment" "ssm_policy" {
+  role       = aws_iam_role.ec2_ssm_role.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+resource "aws_iam_role_policy_attachment" "cloudwatch_policy" {
+  role       = aws_iam_role.ec2_ssm_role.name
+  policy_arn = "arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"
+}
+
+resource "aws_iam_instance_profile" "ec2_profile" {
+  name = "ec2-ssm-profile"
+  role = aws_iam_role.ec2_ssm_role.name
+}
+
 
 # ---------------------------------------------------------------------------------------------------------------------
 # 9. EGRESS RULE

@@ -2,97 +2,89 @@ name: Cloud Infrastructure CI/CD
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
 
 permissions:
   id-token: write
   contents: read
 
 jobs:
-  # ============================================================
-  # JOB 1: Terraform Apply
-  # ============================================================
   terraform-apply:
     runs-on: ubuntu-latest
     outputs:
-      instance_ip: ${{ steps.extract_ip.outputs.instance_ip }}
+      instance_id: ${{ steps.extract.outputs.instance_id }}
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: arn:aws:iam::583067667495:role/github-to-aws-ocid
           aws-region: eu-central-1
 
-      - name: Get Runner IP
-        id: runner_ip
-        run: |
-          RUNNER_IP=$(curl -s https://ifconfig.me)
-          echo "runner_ip=${RUNNER_IP}/32" >> $GITHUB_OUTPUT
-          echo "✅ Runner IP: ${RUNNER_IP}"
+      - uses: hashicorp/setup-terraform@v3
 
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
-
-      - name: Terraform Init & Apply
+      - name: Terraform Apply
         working-directory: ./terraform/Infrastucture
-        env:
-          TF_VAR_runner_ip: ${{ steps.runner_ip.outputs.runner_ip }}
         run: |
           terraform init
-          terraform apply -auto-approve -input=false
+          terraform apply -auto-approve
 
-      - name: Extract EC2 IP
-        id: extract_ip
+      - name: Extract Instance ID
+        id: extract
         working-directory: ./terraform/Infrastucture
         run: |
-          INSTANCE_IP=$(terraform output -raw server_ip)
-          echo "instance_ip=${INSTANCE_IP}" >> $GITHUB_OUTPUT
-          echo "✅ EC2 IP: ${INSTANCE_IP}"
+          INSTANCE_ID=$(terraform output -raw instance_id)
+          echo "instance_id=${INSTANCE_ID}" >> $GITHUB_OUTPUT
+          echo "✅ Instance ID: ${INSTANCE_ID}"
 
-  # ============================================================
-  # JOB 2: Ansible Deployment
-  # ============================================================
+      - name: Wait for SSM
+        run: |
+          aws ssm wait instance-online --instance-ids "${{ steps.extract.outputs.instance_id }}"
+          echo "✅ SSM Ready"
+
   ansible-deploy:
     runs-on: ubuntu-latest
     needs: terraform-apply
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set Environment Variables
-        run: |
-          echo "INSTANCE_IP=${{ needs.terraform-apply.outputs.instance_ip }}" >> $GITHUB_ENV
-          echo "✅ INSTANCE_IP=${{ needs.terraform-apply.outputs.instance_ip }}"
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::583067667495:role/github-to-aws-ocid
+          aws-region: eu-central-1
 
-      - name: Setup SSH Key
+      - name: Install Ansible + AWS Plugin
         run: |
-          mkdir -p ~/.ssh
-          printf '%s\n' "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          
-          echo "=== Key Info ==="
-          ssh-keygen -l -f ~/.ssh/deploy_key || echo "❌ Invalid key format!"
-          
-          # Add host to known_hosts
-          ssh-keyscan -H "${INSTANCE_IP}" >> ~/.ssh/known_hosts 2>/dev/null || true
-          
-          # Test SSH connection
-          ssh -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=10 -i ~/.ssh/deploy_key ubuntu@"${INSTANCE_IP}" "echo '✅ SSH OK'" || echo "❌ SSH connection failed"
+          sudo apt-get update
+          sudo apt-get install -y ansible python3-pip
+          pip3 install boto3 botocore
 
-      - name: Install Ansible
+      # ⭐ الطريقة 1: استخدم AWS SSM Plugin مباشرة
+      - name: Run Ansible via SSM
+        env:
+          INSTANCE_ID: ${{ needs.terraform-apply.outputs.instance_id }}
         run: |
-          sudo apt-get update && sudo apt-get install -y ansible
-
-      - name: Run Ansible Playbooks
-        run: |
+          # أنشئ inventory لـ SSM
           echo "[web]" > inventory.ini
-          echo "${INSTANCE_IP} ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/deploy_key ansible_ssh_common_args='-o StrictHostKeyChecking=no'" >> inventory.ini
+          echo "${INSTANCE_ID} ansible_connection=community.aws.aws_ssm ansible_aws_ssm_instance_id=${INSTANCE_ID} ansible_aws_ssm_region=eu-central-1 ansible_python_interpreter=/usr/bin/python3" >> inventory.ini
           
-          for file in ansible/playbooks/*.yml; do
-            echo "▶️ Running $file"
-            ansible-playbook -i inventory.ini "$file"
-          done
+          # شغل Ansible
+          ansible-playbook -i inventory.ini ansible/playbooks/00-base-setup.yml
+
+      # ⭐ أو الطريقة 2: استخدم AWS CLI عشان ترفع وتشغل
+      - name: Run via AWS CLI (Alternative)
+        env:
+          INSTANCE_ID: ${{ needs.terraform-apply.outputs.instance_id }}
+        run: |
+          # رفع playbook على الـ instance
+          aws ssm send-command \
+            --instance-ids "${INSTANCE_ID}" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Run Ansible setup" \
+            --parameters 'commands=[
+              "apt-get update",
+              "apt-get install -y ansible git",
+              "git clone YOUR_REPO /tmp/repo",
+              "cd /tmp/repo && ansible-playbook ansible/playbooks/00-base-setup.yml -c local"
+            ]' \
+            --region eu-central-1

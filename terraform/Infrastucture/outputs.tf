@@ -17,3 +17,13 @@ output "db_private_ip" {
   description = "The private IP address of the RDS instance"
   value       = aws_db_instance.db.address
 }
+
+output "instance_id" {
+  description = "EC2 Instance ID"
+  value       = aws_instance.web.id
+}
+
+output "server_ip" {
+  description = "EC2 Public IP"
+  value       = aws_instance.web.public_ip
+}
