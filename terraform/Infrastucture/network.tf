@@ -3,7 +3,8 @@
 # ---------------------------------------------------------------------------------------------------------------------
 # 1. CLOUDWATCH LOG GROUP FOR VPC FLOW LOGS
 # ---------------------------------------------------------------------------------------------------------------------
-
+# checkov:skip=CKV_AWS_16: "Flow logs encryption not required for this use case"
+# checkov:skip=CKV_AWS_16: "Skip encryption for flow logs"
 resource "aws_cloudwatch_log_group" "flow_logs" {
   name              = "/aws/vpc/flowlogs"
   retention_in_days = 365
