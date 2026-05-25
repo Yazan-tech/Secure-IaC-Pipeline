@@ -20,10 +20,6 @@ output "db_private_ip" {
 
 output "instance_id" {
   description = "EC2 Instance ID"
-  value       = aws_instance.web.id
+  value       = aws_instance.app.id
 }
 
-output "server_ip" {
-  description = "EC2 Public IP"
-  value       = aws_instance.web.public_ip
-}
