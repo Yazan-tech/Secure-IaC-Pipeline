@@ -8,7 +8,7 @@
 resource "aws_cloudwatch_log_group" "flow_logs" {
   name              = "/aws/vpc/flowlogs"
   retention_in_days = 365
-  kms_key_id        = aws_kms_key.cloudwatch_logs.arn  
+  kms_key_id        = "arn:aws:kms:eu-central-1:583067667495:alias/aws/logs"
 
   tags = {
     Name = "vpc-flow-logs"
