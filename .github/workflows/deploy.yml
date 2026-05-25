@@ -40,10 +40,22 @@ jobs:
           echo "instance_id=${INSTANCE_ID}" >> $GITHUB_OUTPUT
           echo "✅ Instance ID: ${INSTANCE_ID}"
 
-      - name: Wait for SSM
+      - name: Wait for SSM Instance to be Online
         run: |
-          aws ssm wait instance-online --instance-ids "${{ steps.extract.outputs.instance_id }}"
-          echo "✅ SSM Ready"
+          INSTANCE_ID="${{ steps.extract.outputs.instance_id }}"
+          echo "Waiting for instance $INSTANCE_ID to be online in SSM..."
+          # سنحاول لمدة 5 دقائق تقريباً (30 محاولة كل 10 ثوانٍ)
+          for i in {1..30}; do
+            STATUS=$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$INSTANCE_ID" --query "InstanceInformationList[0].PingStatus" --output text)
+            if [ "$STATUS" == "Online" ]; then
+              echo "✅ Instance is Online and ready for SSM!"
+              exit 0
+            fi
+            echo "⏳ Current status: $STATUS. Waiting 10 seconds (Attempt $i/30)..."
+            sleep 10
+          done
+          echo "❌ Timeout: Instance did not come online in time."
+          exit 1
 
   # ============================================================
   # JOB 2: Ansible Deployment via SSM
