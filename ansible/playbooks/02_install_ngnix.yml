@@ -1,0 +1,25 @@
+- name: Install and Configure Apache2
+  hosts: webserver
+  become: true
+  tasks:
+    # 1. update package index and install Nginx web server to serve as a simple web server for hosting web content.
+    - name: Install ngnix 
+      apt:
+        name: ngnix
+        state: present
+        update_cache: yes
+
+    # 2. to start and enable the Nginx service to ensure that the web server is running and will automatically start on system boot.
+    - name: Ensure Nginx is started and enabled
+      service:
+        name: nginx
+        state: started
+        enabled: yes
+
+    # 3--open port 80 in the firewall to allow HTTP traffic
+    # This add to allow incoming HTTP traffic to reach the web server, which is essential for it to serve web pages to users.
+    - name: Allow HTTP traffic on port 80
+      ufw:
+        rule: allow
+        port: '80'
+        proto: tcp
