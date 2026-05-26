@@ -96,9 +96,9 @@ jobs:
           echo "❌ Timeout: Instance did not come online in time."
           exit 1
 
-  # ============================================================
+  # ===========================================================
   # JOB 2: Ansible Deployment via SSM (AWS CLI)
-  # ============================================================
+  # ===========================================================
   ansible-deploy:
     runs-on: ubuntu-latest
     needs: terraform-apply
