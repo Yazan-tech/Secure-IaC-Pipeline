@@ -68,7 +68,7 @@ resource "aws_security_group_rule" "ec2_http_ingress" {
   from_port         = 80
   to_port           = 80
   protocol          = "tcp"
-  cidr_blocks       = ["176.29.163.89/32"]
+  cidr_blocks       = ["0.0.0.0/0"]
   security_group_id = aws_security_group.ec2_sg.id
 }
 
@@ -90,7 +90,7 @@ resource "aws_security_group_rule" "ec2_ssh_ingress" {
   from_port         = 22
   to_port           = 22
   protocol          = "tcp"
-  cidr_blocks       = ["0.0.0.0/0"]
+  cidr_blocks       = ["176.29.163.89/32"]
   security_group_id = aws_security_group.ec2_sg.id
 }
 
@@ -101,7 +101,7 @@ resource "aws_security_group_rule" "ec2_egress" {
   from_port         = 22    
   to_port           = 22
   protocol          = "-1"
-  cidr_blocks       = ["176.29.163.89/32"]
+  cidr_blocks       = ["0.0.0.0/0"]
   security_group_id = aws_security_group.ec2_sg.id
 }
 
