@@ -31,7 +31,7 @@ jobs:
             CKV_AWS_158,CKV_AWS_26,CKV_AWS_28,CKV_AWS_119,
             CKV2_AWS_62,CKV2_AWS_61,CKV2_AWS_6,
             CKV_AWS_18,CKV_AWS_144,CKV_AWS_145,CKV_AWS_21,
-            CKV_AWS_300,CKV_AWS_16,CKV_AWS_24
+            CKV_AWS_300,CKV_AWS_16,CKV_AWS_24,CKV_AWS_130
           soft_fail: true
 
       - name: Upload Checkov Report

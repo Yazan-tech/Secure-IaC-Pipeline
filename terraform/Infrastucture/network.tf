@@ -1,5 +1,3 @@
-# infrastructure/network.tf
-
 # ---------------------------------------------------------------------------------------------------------------------
 # 1. CLOUDWATCH LOG GROUP FOR VPC FLOW LOGS
 # ---------------------------------------------------------------------------------------------------------------------
@@ -121,12 +119,11 @@ data "aws_availability_zones" "available" {
 # 8. PUBLIC SUBNET
 # ---------------------------------------------------------------------------------------------------------------------
 
-#checkov:skip=CKV_AWS_130:Ensure VPC subnets do not assign public IP by default
 resource "aws_subnet" "public" {
   vpc_id                  = aws_vpc.main.id
   cidr_block              = "10.0.1.0/24"
   availability_zone       = data.aws_availability_zones.available.names[0]
-  map_public_ip_on_launch = true  #checkov:skip=CKV_AWS_130
+  map_public_ip_on_launch = true  
 
   tags = {
     Name = "public-subnet"

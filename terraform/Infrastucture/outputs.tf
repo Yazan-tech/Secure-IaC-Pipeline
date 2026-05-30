@@ -1,5 +1,3 @@
-# infrastructure/outputs.tf
-
 output "server_ip" {
   value = aws_instance.app.public_ip
 }
