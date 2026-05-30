@@ -35,7 +35,7 @@ resource "aws_instance" "app" {
   
   # Python + Ansible dependencies
   apt-get update
-  apt-get install -y   python3 python3-pip
+  apt-get install -y  python3 python3-pip
   pip3 install boto3 botocore
              
   

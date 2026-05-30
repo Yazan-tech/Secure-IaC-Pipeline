@@ -56,7 +56,6 @@ resource "aws_security_group" "ec2_sg" {
     Environment = "Production"
   }
 }
-
 # ============================================================
 # 5. EC2 SECURITY GROUP RULES
 # ============================================================
