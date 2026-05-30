@@ -35,9 +35,9 @@ resource "aws_instance" "app" {
   
   # Python + Ansible dependencies
   apt-get update
-  apt-get install -y ansible  python3 python3-pip
+  apt-get install -y   python3 python3-pip
   pip3 install boto3 botocore
-  mkdir -p /opt/ansible              
+             
   
   # CloudWatch Agent
   wget https://s3.amazonaws.com/amazoncloudwatch-agent/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb
