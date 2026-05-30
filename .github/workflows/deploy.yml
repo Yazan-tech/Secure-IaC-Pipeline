@@ -13,7 +13,7 @@ permissions:
 jobs:
 
   # ============================================================
-  # JOB 1: Security Scan (Checkov) --first job to run because it has no dependencies
+  # JOB 1: Security Scan (Checkov)
   # ============================================================
   checkov-scan:
     runs-on: ubuntu-latest
@@ -43,11 +43,11 @@ jobs:
           overwrite: true
 
   # ============================================================
-  # JOB 2: Terraform Apply - waits for checkov-scan to finish (and can access its outputs if needed)
+  # JOB 2: Terraform Apply
   # ============================================================
   terraform-apply:
     runs-on: ubuntu-latest
-    needs: checkov-scan   # ⭐ هون الربط!
+    needs: checkov-scan
     outputs:
       instance_id: ${{ steps.extract.outputs.instance_id }}
     steps:
@@ -78,7 +78,7 @@ jobs:
         run: |
           INSTANCE_ID="${{ steps.extract.outputs.instance_id }}"
           echo "Waiting for instance $INSTANCE_ID to be online in SSM..."
-          
+
           for i in {1..30}; do
             STATUS=$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$INSTANCE_ID" --query "InstanceInformationList[0].PingStatus" --output text 2>/dev/null || echo "NotFound")
             if [ "$STATUS" == "Online" ]; then
@@ -92,11 +92,11 @@ jobs:
           exit 1
 
   # ===========================================================
-  # JOB 3: Ansible Deployment - waits for terraform-apply to finish and uses its output (instance_id) to run Ansible via SSM
+  # JOB 3: Ansible Deployment via SSM (AWS CLI)
   # ===========================================================
   ansible-deploy:
     runs-on: ubuntu-latest
-    needs: terraform-apply   #here we link to the terraform-apply job to get its output (instance_id)
+    needs: terraform-apply
     steps:
       - uses: actions/checkout@v4
 
@@ -109,7 +109,9 @@ jobs:
         env:
           INSTANCE_ID: ${{ needs.terraform-apply.outputs.instance_id }}
         run: |
-          # 1. install Ansible and dependencies
+          # ============================================
+          # 1. Install Ansible and dependencies
+          # ============================================
           echo "📦 Installing Ansible..."
           COMMAND_ID_1=$(aws ssm send-command \
             --instance-ids "${INSTANCE_ID}" \
@@ -122,89 +124,130 @@ jobs:
             --region eu-central-1 \
             --query "Command.CommandId" \
             --output text)
-          
+
           aws ssm wait command-executed --command-id "$COMMAND_ID_1" --instance-id "${INSTANCE_ID}" --region eu-central-1
-          
+
           echo "=== Install Results ==="
           aws ssm get-command-invocation \
             --command-id "$COMMAND_ID_1" \
             --instance-id "${INSTANCE_ID}" \
             --region eu-central-1
 
-          # 2. upload playbook
-          echo "📤 Uploading playbook..."
-          PLAYBOOK_B64=$(base64 -w0 ansible/playbooks/00-base-setup.yml)
-          
-          COMMAND_ID_2=$(aws ssm send-command \
-            --instance-ids "${INSTANCE_ID}" \
-            --document-name "AWS-RunShellScript" \
-            --parameters "commands=[
-              \"echo '$PLAYBOOK_B64' | base64 -d > /opt/playbook.yml\",
-              \"mkdir -p /opt/ansible\"
-            ]" \
-            --region eu-central-1 \
-            --query "Command.CommandId" \
-            --output text)
-          
-          aws ssm wait command-executed --command-id "$COMMAND_ID_2" --instance-id "${INSTANCE_ID}" --region eu-central-1
-          
-          echo "=== Upload Results ==="
-          aws ssm get-command-invocation \
-            --command-id "$COMMAND_ID_2" \
-            --instance-id "${INSTANCE_ID}" \
-            --region eu-central-1
+          # ============================================
+          # 2. Upload ALL playbooks to /opt/ansible/
+          # ============================================
+          echo "📤 Uploading all playbooks..."
 
-          # 3. Run playbook
-          echo "🚀 Running playbook..."
-          COMMAND_ID_3=$(aws ssm send-command \
+          for playbook in ansible/playbooks/*.yml; do
+            filename=$(basename "$playbook")
+            echo "  📄 Uploading: $filename"
+
+            PLAYBOOK_B64=$(base64 -w0 "$playbook")
+
+            COMMAND_ID=$(aws ssm send-command \
+              --instance-ids "${INSTANCE_ID}" \
+              --document-name "AWS-RunShellScript" \
+              --parameters "commands=[
+                \"mkdir -p /opt/ansible\",
+                \"echo '$PLAYBOOK_B64' | base64 -d > /opt/ansible/$filename\"
+              ]" \
+              --region eu-central-1 \
+              --query "Command.CommandId" \
+              --output text)
+
+            aws ssm wait command-executed --command-id "$COMMAND_ID" --instance-id "${INSTANCE_ID}" --region eu-central-1
+            echo "  ✅ $filename uploaded successfully"
+          done
+
+          # ============================================
+          # 3. Verify uploaded files
+          # ============================================
+          echo "📂 Verifying uploaded files..."
+          COMMAND_ID_LIST=$(aws ssm send-command \
             --instance-ids "${INSTANCE_ID}" \
             --document-name "AWS-RunShellScript" \
             --parameters 'commands=[
-              "ansible-playbook /opt/playbook.yml -c local -i localhost, -v 2>&1 | tee /tmp/ansible-output.log"
+              "ls -la /opt/ansible/"
             ]' \
             --region eu-central-1 \
             --query "Command.CommandId" \
             --output text)
 
-          for i in {1..30}; do
-            STATUS=$(aws ssm get-command-invocation \
-              --command-id "$COMMAND_ID_3" \
-              --instance-id "${INSTANCE_ID}" \
-              --region eu-central-1 \
-              --query "Status" \
-              --output text)
-            
-            echo "⏳ Status: $STATUS (Attempt $i/30)"
-            
-            if [ "$STATUS" == "Success" ]; then
-              echo "✅ Playbook succeeded!"
-              break
-            elif [ "$STATUS" == "Failed" ] || [ "$STATUS" == "Cancelled" ] || [ "$STATUS" == "TimedOut" ]; then
-              echo "❌ Playbook failed with status: $STATUS"
-              break
-            fi
-            
-            sleep 10
-          done
+          aws ssm wait command-executed --command-id "$COMMAND_ID_LIST" --instance-id "${INSTANCE_ID}" --region eu-central-1
 
-          echo "=== Final Results ==="
+          echo "=== Files on server ==="
           aws ssm get-command-invocation \
-            --command-id "$COMMAND_ID_3" \
-            --instance-id "${INSTANCE_ID}" \
-            --region eu-central-1
-          
-          echo "=== STDOUT ==="
-          aws ssm get-command-invocation \
-            --command-id "$COMMAND_ID_3" \
+            --command-id "$COMMAND_ID_LIST" \
             --instance-id "${INSTANCE_ID}" \
             --region eu-central-1 \
             --query "StandardOutputContent" \
             --output text
-          
-          echo "=== STDERR ==="
-          aws ssm get-command-invocation \
-            --command-id "$COMMAND_ID_3" \
-            --instance-id "${INSTANCE_ID}" \
-            --region eu-central-1 \
-            --query "StandardErrorContent" \
-            --output text
+
+          # ============================================
+          # 4. Run ALL playbooks in order
+          # ============================================
+          echo "🚀 Running all playbooks in sequence..."
+
+          for playbook in /opt/ansible/00-base-setup.yml \
+                          /opt/ansible/01_install_git.yml \
+                          /opt/ansible/02_install_ngnix.yml \
+                          /opt/ansible/03_install_php.yml \
+                          /opt/ansible/04_install_unzip.yml; do
+
+            filename=$(basename "$playbook")
+            echo ""
+            echo "=========================================="
+            echo "▶️  Running: $filename"
+            echo "=========================================="
+
+            COMMAND_ID=$(aws ssm send-command \
+              --instance-ids "${INSTANCE_ID}" \
+              --document-name "AWS-RunShellScript" \
+              --parameters "commands=[
+                \"ansible-playbook $playbook -c local -i localhost, -v 2>&1 | tee /tmp/ansible-${filename}.log\"
+              ]" \
+              --region eu-central-1 \
+              --query "Command.CommandId" \
+              --output text)
+
+            # Wait for completion with status checks
+            for i in {1..30}; do
+              STATUS=$(aws ssm get-command-invocation \
+                --command-id "$COMMAND_ID" \
+                --instance-id "${INSTANCE_ID}" \
+                --region eu-central-1 \
+                --query "Status" \
+                --output text)
+
+              echo "⏳ $filename - Status: $STATUS (Attempt $i/30)"
+
+              if [ "$STATUS" == "Success" ]; then
+                echo "✅ $filename succeeded!"
+                break
+              elif [ "$STATUS" == "Failed" ] || [ "$STATUS" == "Cancelled" ] || [ "$STATUS" == "TimedOut" ]; then
+                echo "❌ $filename failed with status: $STATUS"
+                # Show error and exit
+                aws ssm get-command-invocation \
+                  --command-id "$COMMAND_ID" \
+                  --instance-id "${INSTANCE_ID}" \
+                  --region eu-central-1 \
+                  --query "StandardErrorContent" \
+                  --output text
+                exit 1
+              fi
+
+              sleep 10
+            done
+
+            # Show output
+            echo "=== Output for $filename ==="
+            aws ssm get-command-invocation \
+              --command-id "$COMMAND_ID" \
+              --instance-id "${INSTANCE_ID}" \
+              --region eu-central-1 \
+              --query "StandardOutputContent" \
+              --output text
+          done
+
+          echo ""
+          echo "🎉 ALL PLAYBOOKS COMPLETED SUCCESSFULLY!"
