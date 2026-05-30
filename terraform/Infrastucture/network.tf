@@ -232,6 +232,10 @@ resource "aws_route_table_association" "priv" {
   subnet_id      = aws_subnet.private_1.id
   route_table_id = aws_route_table.private_rt.id
 }
+resource "aws_route_table_association" "priv2" {  
+  subnet_id      = aws_subnet.private_2.id
+  route_table_id = aws_route_table.private_rt.id
+}
 
 # ---------------------------------------------------------------------------------------------------------------------
 # 14. VPC ENDPOINT FOR S3

@@ -9,6 +9,6 @@ variable "instance_type" {
 variable "allowed_egress_cidr" {
   description = "Allowed egress CIDR block"
   type        = string
-  default     = aws_subnet.public.id
-    
+  default     = "10.0.1.0/24"
+
 }
