@@ -60,7 +60,7 @@ resource "aws_security_group" "ec2_sg" {
 # 5. EC2 SECURITY GROUP RULES
 # ============================================================
 
-# HTTP
+# HTTP ingress 
 resource "aws_security_group_rule" "ec2_http_ingress" {
   type              = "ingress"
   description       = "Allow HTTP traffic"
@@ -71,7 +71,7 @@ resource "aws_security_group_rule" "ec2_http_ingress" {
   security_group_id = aws_security_group.ec2_sg.id
 }
 
-# HTTPS
+# HTTPS ingress for secure communication
 resource "aws_security_group_rule" "ec2_https_ingress" {
   type              = "ingress"
   description       = "Allow HTTPS traffic"
