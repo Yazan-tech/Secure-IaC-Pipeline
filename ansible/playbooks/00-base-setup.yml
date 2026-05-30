@@ -1,5 +1,5 @@
 - name: Base Setup
-  hosts: web
+  hosts: localhost
   become: true
 
   tasks:

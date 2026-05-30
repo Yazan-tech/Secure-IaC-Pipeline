@@ -1,5 +1,5 @@
 - name: Install Git
-  hosts: webserver
+  hosts: localhost
   become: true
   tasks:
     - name: Ensure Git is installed

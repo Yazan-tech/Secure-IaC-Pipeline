@@ -1,5 +1,5 @@
 - name: Install and Configure Apache2
-  hosts: webserver
+  hosts: localhost
   become: true
   tasks:
     # 1. update package index and install Nginx web server to serve as a simple web server for hosting web content.

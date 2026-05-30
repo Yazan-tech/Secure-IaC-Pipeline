@@ -1,5 +1,5 @@
 - name: Install Unzip
-  hosts: webserver
+  hosts: localhost
   become: true
   tasks:
     - name: Ensure Unzip is installed
