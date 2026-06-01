@@ -20,7 +20,7 @@ The project is structured in two Terraform workspaces:
 
 - **Bootstrap** — creates the remote state backend (S3 + DynamoDB) that all other Terraform workspaces depend on.
 - **Infrastructure** — provisions the full application environment: VPC, subnets, EC2, RDS MySQL, IAM roles, KMS keys, security groups, VPC Flow Logs, and CloudWatch monitoring.
-
+![Logical Flow](./docs/Simplified_architecture_overview.png)
 ---
 
 ## Features
@@ -58,6 +58,8 @@ The project is structured in two Terraform workspaces:
 | Encryption | AWS KMS | — |
 | OS (EC2) | Ubuntu 24.04 LTS | `ami-0faab6bdbac9486fb` |
 | Database | Amazon RDS MySQL | `db.t3.micro` |
+
+![Detailed Architecture](./docs/Secure_IaC_detailed_architecture.png)
 
 ---
 
@@ -103,6 +105,8 @@ The project is structured in two Terraform workspaces:
 | `terraform/Infrastucture/security.tf` | EC2 and RDS security groups and rules, IAM roles and policy attachments, KMS key for CloudWatch |
 | `terraform/Infrastucture/secrets.tf` | Reads database credentials at apply time from AWS Secrets Manager — no plaintext passwords in code |
 | `terraform/Infrastucture/variables.tf` | `aws_region` (default `eu-central-1`) and `instance_type` (default `t2.micro`) |
+## CI/CD Pipeline Status
+![Pipeline Success](./docs/github_actions_pipeline_success.png)
 | `terraform/Infrastucture/outputs.tf` | Exposes instance_id for SSM-based Ansible deployment |
 | `ansible/playbooks/` | Idempotent Ansible plays executed sequentially via AWS SSM (no SSH required) |
 
