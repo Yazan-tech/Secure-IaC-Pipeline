@@ -630,7 +630,7 @@ The following enhancements are recommended to improve scalability, security, and
 * Replace single EC2 instance with Auto Scaling Group (ASG) for high availability.
 * Add RDS read replica for improved database scalability and redundancy.
 * Migrate from t2.micro to t3.micro for better performance and feature support.
-* Remove SSH-based access entirely and enforce SSM-only architecture using VPC endpoints.
+
 
 ```
 
