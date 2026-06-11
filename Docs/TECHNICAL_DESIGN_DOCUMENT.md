@@ -8,7 +8,6 @@
 | **Status** | Final |
 | **Author** | Yazan Alsadeh |
 | **Role** | DevSecOps Engineer |
-| **Reviewer Role** | Senior Cloud Architect |
 | **Primary Region** | `eu-central-1` (Frankfurt) |
 | **DR Region** | `us-east-2` (Ohio) |
 | **Last Updated** | 2026 |
