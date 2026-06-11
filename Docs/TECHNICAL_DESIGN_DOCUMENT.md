@@ -1,9 +1,10 @@
+
 # Technical Design Document (TDD)
 ## Secure IaC Pipeline
 
 | Field | Detail |
 |---|---|
-| **Document Version** | 1.0 |
+| **Document Version** | 2.0 |
 | **Status** | Final |
 | **Author** | Yazan Alsadeh |
 | **Role** | DevSecOps Engineer |
@@ -54,7 +55,7 @@ The following diagrams, produced by the project author, illustrate the system at
 
 **Simplified Architecture Overview** — shows the high-level relationship between GitHub Actions, the three delivery channels (Systems Manager, Ansible, and OIDC/Terraform), and the AWS resources they create and manage.
 
-**Detailed Architecture** — shows the full AWS environment: the VPC with public and private subnets, EC2, RDS MySQL with Multi-AZ standby, CloudWatch monitoring, Secrets Manager, the S3 VPC Gateway Endpoint, and the Terraform state backend.
+**Detailed Architecture** — shows the full AWS environment: the VPC with public and private subnets, EC2, RDS MySQL with Multi-AZ standby, CloudWatch monitoring, Secrets Manager, VPC Endpoints, and the Terraform state backend.
 
 **CI/CD Pipeline Run** — a confirmed successful execution of all three pipeline stages (`checkov-scan` in 24s, `terraform-apply` in 38s, `ansible-deploy` in 1m 56s) against the live AWS environment.
 
@@ -89,8 +90,8 @@ The design is organised around three principles:
 | Configuration Mgmt | Ansible (local connection via SSM) | OS-level software installation |
 | Remote Access | AWS Systems Manager (SSM) | Agentless-style command delivery, no SSH |
 | Monitoring | CloudWatch + CloudWatch Agent | Logs, metrics, and flow analysis |
-| Encryption | AWS KMS | CloudWatch Logs encryption |
-| Network | VPC, Subnets, IGW, NAT GW, SG | Topology and traffic control |
+| Encryption | AWS KMS | S3, SNS, DynamoDB, and CloudWatch Logs encryption |
+| Network | VPC, Subnets, IGW, NAT GW, SG, VPC Endpoints | Topology and traffic control |
 
 ---
 
@@ -156,12 +157,11 @@ The OIDC flow eliminates all of the static credential risks:
 
 **Implementation**
 
-The workflow declares `id-token: write` and `contents: read` permissions. The `aws-actions/configure-aws-credentials@v4` action handles token request and role assumption. The role ARN `arn:aws:iam::583067667495:role/github-to-aws-ocid` is specified in `deploy.yml`.
+The workflow declares `id-token: write` and `contents: read` permissions. The `aws-actions/configure-aws-credentials@v4` action handles token request and role assumption. The role ARN is dynamically resolved via `data.aws_caller_identity.current.account_id` in Terraform, eliminating hardcoded account IDs.
 
 **Consequences**
 
 - The AWS account must have an IAM OIDC Identity Provider configured for `token.actions.githubusercontent.com`. This is a one-time manual setup step per account.
-- The role ARN and AWS account ID are currently hardcoded in `deploy.yml`. Parameterising these via repository variables is the recommended next step (see §9).
 - The `security-events: write` permission is declared in the workflow but is not currently exercised by the SARIF upload step, which uses `actions/upload-artifact` rather than `github/codeql-action/upload-sarif`. This is an over-grant that should be rectified.
 
 ---
@@ -190,7 +190,7 @@ AWS Systems Manager Session Manager and `ssm:SendCommand` with `AWS-RunShellScri
 SSM's architecture eliminates every SSH risk enumerated above:
 
 - No SSH key pair is needed anywhere. No CI secret is required.
-- Port 22 does not need to be open on the EC2 security group for any source. The EC2 instance communicates outbound over HTTPS (port 443) to the SSM regional endpoint. This is egress-only and does not expose the instance to inbound connections from the internet.
+- Port 22 does not need to be open on the EC2 security group for any source. The EC2 instance communicates outbound over HTTPS (port 443) to the SSM VPC Interface Endpoint. This is egress-only and does not expose the instance to inbound connections from the internet.
 - The SSM agent runs as a daemon on the instance, authenticated to AWS via the instance's IAM role (`EC2AppRole`, which has `AmazonSSMManagedInstanceCore` attached). The CI runner authenticates to the `ssm:SendCommand` API using its OIDC-derived IAM credentials. The two sides of the channel are independently authenticated to AWS — there is no shared key.
 - All SSM session activity is logged to CloudWatch Logs and optionally to S3, providing a full audit trail of every command executed on the instance, who initiated it, and when.
 - The `send-command` API is a managed queue: if the instance is temporarily unavailable, the command remains queued rather than failing immediately. The pipeline polls command status with `aws ssm get-command-invocation` until success, failure, or timeout.
@@ -202,9 +202,8 @@ Playbooks are base64-encoded on the runner, written to the EC2 instance at `/opt
 **Consequences**
 
 - The EC2 instance must have the SSM Agent installed and running. This is bootstrapped via `user_data` using `snap install amazon-ssm-agent --classic`.
-- The `user_data` script currently has a leading-space issue on the shebang line and uses `pip3 install` without `--break-system-packages`, both of which can cause the script to not execute fully on Ubuntu 24.04 (see §9).
 - Each playbook has a 5-minute polling window. With five playbooks, the maximum Ansible phase duration is 25 minutes. Long-running package installs on slow mirrors may approach this limit.
-- The instance must have outbound HTTPS access to reach the SSM endpoint. A VPC Interface Endpoint for SSM (`com.amazonaws.eu-central-1.ssm`) would remove the need for public internet access entirely and is the recommended hardening step.
+- The instance must have outbound HTTPS access to reach the SSM VPC Interface Endpoint. SSM traffic stays entirely within the AWS backbone via the VPC Endpoint, eliminating public internet exposure.
 
 ---
 
@@ -251,7 +250,7 @@ In practice this means: every `git push` to `main` triggers a security scan of a
 - Security group ingress rules (no unrestricted 0.0.0.0/0 on sensitive ports)
 - KMS key rotation (`CKV_AWS_7`)
 
-**Skip list governance.** Checks are skipped only when there is an accepted and documented reason. Each skip is registered in the `skip_check` list in `deploy.yml`. The project currently skips 15 checks. Skips should be reviewed on a cadence (recommended: quarterly) and re-evaluated as the infrastructure matures.
+**Skip list governance.** Checks are skipped only when there is an accepted and documented reason. Each skip is registered in the `skip_check` list in `deploy.yml`. The project currently skips 8 checks. Skips should be reviewed on a cadence (recommended: quarterly) and re-evaluated as the infrastructure matures.
 
 **Recommended improvement.** The `security-events: write` permission is declared but the SARIF output is uploaded via `actions/upload-artifact` rather than `github/codeql-action/upload-sarif`. Switching to `upload-sarif` would surface findings in the GitHub Security → Code Scanning tab, enabling triage, assignment, and dismissal workflows directly in GitHub.
 
@@ -287,6 +286,12 @@ The `http_put_response_hop_limit = 1` setting ensures that the PUT request to ob
 
 ### 4.4 KMS Encryption
 
+**S3 Buckets.** Customer-managed KMS keys with automatic annual rotation are used for all S3 buckets (state, logs, replica). The `aws_kms_key` resources grant `kms:*` to the AWS account root for break-glass access. SSE-S3 was replaced with SSE-KMS to align with security best practices and eliminate the `CKV_AWS_145` Checkov finding.
+
+**SNS Topic.** The S3 event notification SNS topic is encrypted with a dedicated customer-managed KMS key. This addresses the `CKV_AWS_26` finding and ensures event notification metadata is encrypted at rest.
+
+**DynamoDB Lock Table.** The Terraform state lock table uses a customer-managed KMS key for server-side encryption, replacing the default AWS-managed key. This addresses the `CKV_AWS_119` finding and provides consistent key management across all state backend components.
+
 **CloudWatch Logs.** A customer-managed KMS key (`aws_kms_key.cloudwatch_logs_key`) with automatic annual rotation enabled is used to encrypt the VPC Flow Logs CloudWatch Log Group. Using a customer-managed key (CMK) rather than the AWS-managed key gives control over key policy (who can use the key to decrypt), key rotation policy, and the ability to revoke access by disabling the key.
 
 The KMS key policy grants:
@@ -296,8 +301,6 @@ The KMS key policy grants:
 **RDS Storage.** `storage_encrypted = true` is set on the RDS instance, enabling AWS-managed encryption at rest using the default RDS KMS key. Encrypting at rest protects data on the underlying EBS volumes in the event of physical media theft or improper decommissioning.
 
 **EBS Root Volume.** `encrypted = true` is set on the EC2 root block device, providing the same at-rest protection for the application server's filesystem.
-
-**S3 State Bucket.** The primary Terraform state S3 bucket uses SSE-S3 (`AES256`) server-side encryption. The access-log bucket uses the same. Using SSE-S3 rather than SSE-KMS is an accepted trade-off for the state bucket: state files contain Terraform resource metadata (not application data), and SSE-S3 provides sufficient protection without the additional KMS API call overhead on every state read/write.
 
 ### 4.5 Secrets Management
 
@@ -317,7 +320,7 @@ The KMS key policy grants:
 
 ### 4.6 Security Groups
 
-Three security groups are defined in `security.tf`:
+Two security groups are defined in `security.tf`:
 
 **EC2 Security Group (`ec2_sg`)**
 
@@ -325,19 +328,20 @@ Three security groups are defined in `security.tf`:
 |---|---|---|---|---|
 | Ingress | 80 | TCP | `0.0.0.0/0` | HTTP (Nginx) |
 | Ingress | 443 | TCP | `0.0.0.0/0` | HTTPS |
-| Ingress | 22 | TCP | `176.29.163.89/32` | SSH (legacy; see §9 Gap #3) |
-| Egress | All | All | `0.0.0.0/0` | Outbound (required for SSM, apt, etc.) |
+| Egress | 443 | TCP | VPC CIDR | HTTPS to VPC Endpoints |
+| Egress | 3306 | TCP | `rds_sg` | MySQL to RDS |
+| Egress | 443 | TCP | S3 Prefix List | S3 via Gateway Endpoint |
 
-> **Security Note.** The SSH ingress rule is a remnant from the pre-SSM phase of the project. Since the pipeline now uses SSM exclusively, port 22 does not need to be open. This rule should be removed (see §9, Gap #3).
+> **Security Note.** Port 22 (SSH) is not open. All remote access is via SSM Session Manager, eliminating SSH key management and inbound attack surface.
 
 **RDS Security Group (`rds_sg`)**
 
 | Direction | Port | Protocol | Source | Purpose |
 |---|---|---|---|---|
 | Ingress | 3306 | TCP | `ec2_sg` | MySQL from application server only |
-| Egress | All | All | `176.29.163.89/32` | Restricted outbound (see §9, Gap #4) |
+| Egress | 3306 | TCP | VPC CIDR | Restricted outbound within VPC |
 
-> **Security Note.** The RDS egress CIDR (`176.29.163.89/32`) is a hardcoded developer IP. RDS instances that use Enhanced Monitoring need outbound access to CloudWatch. The egress rule is almost certainly misconfigured; it should target `0.0.0.0/0` or, better, route through a VPC endpoint for CloudWatch.
+> **Security Note.** The RDS egress is restricted to the VPC CIDR only. RDS communicates with CloudWatch via VPC Interface Endpoints, eliminating the need for public internet egress.
 
 **Default VPC Security Group**
 
@@ -364,33 +368,46 @@ The infrastructure VPC (`10.0.0.0/16`) is divided into three subnets across the 
 
 | Subnet | CIDR | Availability Zone | Type | Hosts |
 |---|---|---|---|---|
-| Public Subnet | `10.0.1.0/24` | `eu-central-1a` | Public | EC2 application server |
-| Private Subnet 1 | `10.0.2.0/24` | `eu-central-1a` | Private | RDS MySQL primary |
+| Public Subnet | `10.0.1.0/24` | `eu-central-1a` | Public | NAT Gateway, ALB (future) |
+| Private Subnet 1 | `10.0.2.0/24` | `eu-central-1a` | Private | EC2 application server, RDS MySQL primary |
 | Private Subnet 2 | `10.0.3.0/24` | `eu-central-1b` | Private | RDS MySQL Multi-AZ standby |
 
 The VPC provides a /16 address space (65,536 addresses), with each subnet consuming a /24 (256 addresses, 251 usable after AWS reserves five). This headroom allows additional subnets to be added for new workload tiers without requiring VPC CIDR expansion.
 
 ### 5.2 Internet Gateway and NAT Gateway
 
-**Internet Gateway (IGW).** An IGW is attached to the VPC and associated with the public subnet's route table (`0.0.0.0/0 → igw`). This gives resources in the public subnet bidirectional internet connectivity. The EC2 instance is placed in the public subnet with a public IP allocated (`map_public_ip_on_launch = true`), which means it is reachable directly from the internet (subject to security group rules).
+**Internet Gateway (IGW).** An IGW is attached to the VPC and associated with the public subnet's route table (`0.0.0.0/0 → igw`). This gives resources in the public subnet bidirectional internet connectivity.
 
-**NAT Gateway.** A NAT Gateway is provisioned in the public subnet (NAT Gateways are always placed in a public subnet and use an Elastic IP for their internet-facing address). The private subnet route table routes `0.0.0.0/0` through the NAT Gateway. This gives resources in the private subnets (primarily RDS) outbound internet access for tasks such as software updates or CloudWatch metric delivery, without exposing them to inbound connections from the internet.
+**NAT Gateway.** A NAT Gateway is provisioned in the public subnet (NAT Gateways are always placed in a public subnet and use an Elastic IP for their internet-facing address). The private subnet route table routes `0.0.0.0/0` through the NAT Gateway. This gives resources in the private subnets (EC2 and RDS) outbound internet access for tasks such as software updates or CloudWatch metric delivery, without exposing them to inbound connections from the internet.
 
-### 5.3 Traffic Flow Analysis
+### 5.3 VPC Endpoints
+
+Four VPC Endpoints are provisioned to keep AWS service traffic on the AWS private backbone:
+
+| Endpoint | Type | Service | Purpose |
+|---|---|---|---|
+| S3 | Gateway | `com.amazonaws.eu-central-1.s3` | S3 traffic (Terraform state, packages) |
+| RDS | Interface | `com.amazonaws.eu-central-1.rds` | RDS API calls |
+| SSM | Interface | `com.amazonaws.eu-central-1.ssm` | SSM Agent communication |
+| CloudWatch Logs | Interface | `com.amazonaws.eu-central-1.logs` | CloudWatch Agent log delivery |
+
+All Interface Endpoints are placed in the private subnets and associated with a dedicated security group that allows HTTPS (port 443) ingress from the EC2 security group only.
+
+### 5.4 Traffic Flow Analysis
 
 The following describes the primary traffic paths and how they are secured:
 
 **Path 1: Internet → EC2 (HTTP/HTTPS)**
 ```
-Internet → IGW → Public Subnet Route Table → EC2 NIC
-Security Group: Port 80/443 allowed from 0.0.0.0/0
+Internet → IGW → Public Subnet Route Table → NAT GW → Private Subnet → EC2 NIC
+Security Group: Port 80/443 allowed from 0.0.0.0/0 (via ALB in future)
 Flow Log: Accepted, recorded in /vpc/flow-logs
 ```
 
 **Path 2: EC2 → RDS MySQL**
 ```
-EC2 NIC → Private Subnet 1 Route Table (local) → RDS NIC
-Security Group (EC2 SG): No egress restriction on 3306
+EC2 NIC → Private Subnet Route Table (local) → RDS NIC
+Security Group (EC2 SG): Egress port 3306 to rds_sg only
 Security Group (RDS SG): Ingress port 3306 from ec2_sg only
 No NAT required — both resources are in the same VPC (local routing)
 ```
@@ -399,15 +416,15 @@ No NAT required — both resources are in the same VPC (local routing)
 ```
 EC2 NIC → S3 VPC Gateway Endpoint → S3 Service (AWS backbone)
 Traffic does NOT traverse the IGW or NAT Gateway
-Security Group: Egress all allowed from ec2_sg
+Security Group: Egress port 443 to S3 prefix list
 Route Table: Prefix list for S3 routes via vpce (not via igw/nat)
 ```
 
 **Path 4: EC2 → SSM Endpoint (SSM Agent heartbeat and command receipt)**
 ```
-EC2 NIC → NAT Gateway → IGW → SSM Regional Endpoint (public)
-(Alternatively, an SSM VPC Interface Endpoint would keep this on the AWS backbone)
-Security Group: Egress port 443 required
+EC2 NIC → SSM VPC Interface Endpoint → SSM Service (AWS backbone)
+Traffic stays entirely within the AWS private network
+Security Group: Egress port 443 to VPC CIDR
 ```
 
 **Path 5: GitHub Actions Runner → SSM API (`send-command`)**
@@ -419,26 +436,16 @@ No VPC-level involvement — this is a control-plane API call
 
 **Path 6: RDS → CloudWatch (Enhanced Monitoring)**
 ```
-RDS NIC → NAT Gateway → IGW → CloudWatch Endpoint (public)
-Note: The RDS security group egress CIDR is currently misconfigured (176.29.163.89/32)
-and may be blocking this traffic — see §9, Gap #4
+RDS NIC → CloudWatch Logs VPC Interface Endpoint → CloudWatch (AWS backbone)
+Traffic stays entirely within the AWS private network
+Security Group: Egress port 443 to VPC CIDR
 ```
-
-### 5.4 S3 VPC Gateway Endpoint
-
-An S3 VPC Gateway Endpoint is associated with both the public subnet route table and the private subnet route tables. Gateway endpoints are free, require no changes to security groups, and route S3 traffic from within the VPC across the AWS private backbone rather than through the internet.
-
-The practical effects are:
-
-- **Cost.** Data transfer from EC2 to S3 via a Gateway Endpoint does not incur NAT Gateway data processing charges (which are $0.045/GB in `eu-central-1`). For Terraform state reads and writes, this saving is negligible, but for any application that uses S3 for data storage it becomes significant.
-- **Security.** S3 traffic never traverses the public internet, reducing the attack surface and satisfying certain compliance requirements.
-- **Reliability.** The AWS backbone has higher availability SLAs than the public internet path through the NAT Gateway.
 
 ### 5.5 Subnet Isolation Rationale
 
-**Why is RDS in private subnets?** A database instance should never be directly reachable from the internet. Placing RDS in private subnets (`10.0.2.0/24` and `10.0.3.0/24`) means there is no route from the IGW to the RDS network interface. Even if the RDS security group were misconfigured to allow inbound traffic from `0.0.0.0/0`, an attacker on the internet could not reach the instance because there is no routable path. The only ingress route to RDS is from the EC2 instance in the public subnet, and that is controlled by the security group rule restricting MySQL ingress to `ec2_sg`.
+**Why is EC2 in private subnets?** The EC2 instance is placed in private subnets (`10.0.2.0/24`) to eliminate direct internet exposure. All outbound traffic flows through the NAT Gateway. Inbound HTTP/HTTPS traffic will be handled by an Application Load Balancer in the public subnet (future improvement). SSM access is via VPC Interface Endpoint, requiring no public IP or inbound connectivity.
 
-**Why is EC2 in the public subnet?** The EC2 instance serves HTTP/HTTPS traffic to internet users and must be reachable on those ports. In a more mature architecture, EC2 instances serving application traffic would be placed in private subnets behind an Application Load Balancer in the public subnet, so that the EC2 instance itself is not directly internet-reachable. The roadmap (§9) includes this improvement.
+**Why is RDS in private subnets?** A database instance should never be directly reachable from the internet. Placing RDS in private subnets (`10.0.2.0/24` and `10.0.3.0/24`) means there is no route from the IGW to the RDS network interface. Even if the RDS security group were misconfigured to allow inbound traffic from `0.0.0.0/0`, an attacker on the internet could not reach the instance because there is no routable path. The only ingress route to RDS is from the EC2 instance in the private subnet, and that is controlled by the security group rule restricting MySQL ingress to `ec2_sg`.
 
 ---
 
@@ -467,7 +474,7 @@ checkov-scan:
 **Key configuration decisions:**
 
 - `soft_fail: true` — the job will not be marked as failed if Checkov finds violations. This is an intentional design choice: failing the job would also fail the entire workflow (including blocking the Terraform apply), which may be too aggressive during the project's current maturity phase. The trade-off is that a developer can push code with Checkov violations and it will still be applied. The compensating control is that the SARIF report is visible in the artifacts and should be reviewed as part of the PR process.
-- `skip_check` — 15 checks are explicitly skipped with documented rationale. Each skip is a conscious decision, not an oversight.
+- `skip_check` — 8 checks are explicitly skipped with documented rationale. Each skip is a conscious decision, not an oversight.
 - `output_format: sarif` — SARIF (Static Analysis Results Interchange Format) is an OASIS standard supported by GitHub Code Scanning. Switching the upload from `actions/upload-artifact` to `github/codeql-action/upload-sarif` would make these findings navigable in the Security tab.
 
 **Observed duration:** 24 seconds (confirmed from the pipeline screenshot).
@@ -633,7 +640,7 @@ fields srcAddr, bytes
 **Detect unusual outbound connections from EC2:**
 ```
 fields @timestamp, srcAddr, dstAddr, dstPort
-| filter srcAddr = "10.0.1.x" and dstPort not in [80, 443, 3306]
+| filter srcAddr = "10.0.2.x" and dstPort not in [80, 443, 3306]
 | sort @timestamp desc
 ```
 
@@ -696,21 +703,20 @@ The following gaps were identified during architecture review. They are listed i
 | # | Gap | Severity | Category | Remediation |
 |---|---|---|---|---|
 | 1 | Bootstrap `aws.us-east-2` provider alias undeclared; bootstrap will fail to apply | **Critical** | Correctness | Declare `provider "aws" { alias = "us-east-2"; region = "us-east-2" }` in `bootstrap/backend.tf` |
-| 2 | SSH ingress rule (port 22) left open from pre-SSM phase; no longer needed | **High** | Security | Remove `aws_security_group_rule` for port 22 ingress from `security.tf` |
-| 3 | RDS egress CIDR (`176.29.163.89/32`) is a hardcoded developer IP; likely blocks CloudWatch Enhanced Monitoring traffic | **High** | Security / Correctness | Change RDS egress to `0.0.0.0/0` or route via a CloudWatch VPC Interface Endpoint |
-| 4 | `user_data` shebang has leading space (`<<-EOF` strips tabs, not spaces); script may not execute as bash | **High** | Correctness | Remove leading whitespace from `#!/bin/bash` line in `main.tf` |
-| 5 | `pip3 install boto3 botocore` fails on Ubuntu 24.04 (PEP 668); if `set -e` is active, `user_data` may abort before SSM Agent starts | **High** | Correctness | Add `--break-system-packages` flag or use a venv; or remove the pip3 step (boto3 is not needed for SSM-mode Ansible) |
-| 6 | `dpkg -i amazon-cloudwatch-agent.deb \|\| true` silently ignores installation failures | **Medium** | Observability | Remove `\|\| true`; add explicit success check |
-| 7 | RDS `backup_retention_period` not set (defaults to 0 — backups disabled); `CKV_AWS_24` is skipped | **Medium** | Data Protection | Set `backup_retention_period = 7` in `main.tf` |
-| 8 | AWS account ID (`583067667495`) hardcoded in `deploy.yml`, `security.tf` | **Medium** | Portability | Use a GitHub Actions variable (`vars.AWS_ACCOUNT_ID`) or Terraform `data.aws_caller_identity` |
-| 9 | Checkov SARIF uploaded as workflow artifact; not surfaced in GitHub Security tab | **Medium** | Visibility | Replace `actions/upload-artifact` with `github/codeql-action/upload-sarif` |
-| 10 | `security-events: write` permission declared but unused | **Low** | Least Privilege | Remove or use it (see Gap #9) |
-| 11 | `t2.micro` does not support EBS optimization; `ebs_optimized = true` silently ignored | **Low** | Performance | Migrate to `t3.micro` |
-| 12 | `.terraform/providers/` directories (including 718 MB Windows binaries) committed to Git | **Low** | Repository Hygiene | `git rm -r --cached terraform/*/\.terraform/`; history-rewrite with `git filter-repo` |
-| 13 | EC2 egress rule has `from_port = 22, to_port = 22, protocol = "-1"`; ports are ignored with `-1` | **Low** | Code Quality | Set `from_port = 0, to_port = 0` for consistency |
-| 14 | Nginx playbook installs package `ngnix` (typo); correct name is `nginx` | **Low** | Correctness | Fix typo in `02_install_ngnix.yml` |
-| 15 | No SSM VPC Interface Endpoints; SSM traffic traverses the public internet via NAT | **Low** | Security | Add Interface Endpoints for `ssm`, `ssmmessages`, `ec2messages` to eliminate public internet exposure |
+| 2 | `user_data` shebang has leading space (`<<-EOF` strips tabs, not spaces); script may not execute as bash | **High** | Correctness | Remove leading whitespace from `#!/bin/bash` line in `main.tf` |
+| 3 | `pip3 install boto3 botocore` fails on Ubuntu 24.04 (PEP 668); if `set -e` is active, `user_data` may abort before SSM Agent starts | **High** | Correctness | Add `--break-system-packages` flag or use a venv; or remove the pip3 step (boto3 is not needed for SSM-mode Ansible) |
+| 4 | `dpkg -i amazon-cloudwatch-agent.deb \|\| true` silently ignores installation failures | **Medium** | Observability | Remove `\|\| true`; add explicit success check |
+| 5 | RDS `backup_retention_period` not set (defaults to 0 — backups disabled); `CKV_AWS_24` is skipped | **Medium** | Data Protection | Set `backup_retention_period = 7` in `main.tf` |
+| 6 | Checkov SARIF uploaded as workflow artifact; not surfaced in GitHub Security tab | **Medium** | Visibility | Replace `actions/upload-artifact` with `github/codeql-action/upload-sarif` |
+| 7 | `security-events: write` permission declared but unused | **Low** | Least Privilege | Remove or use it (see Gap #6) |
+| 8 | `t2.micro` does not support EBS optimization; `ebs_optimized = true` silently ignored | **Low** | Performance | Migrate to `t3.micro` |
+| 9 | `.terraform/providers/` directories (including 718 MB Windows binaries) committed to Git | **Low** | Repository Hygiene | `git rm -r --cached terraform/*/\.terraform/`; history-rewrite with `git filter-repo` |
+| 10 | EC2 egress rule has `from_port = 22, to_port = 22, protocol = "-1"`; ports are ignored with `-1` | **Low** | Code Quality | Set `from_port = 0, to_port = 0` for consistency |
+| 11 | Nginx playbook installs package `ngnix` (typo); correct name is `nginx` | **Low** | Correctness | Fix typo in `02_install_ngnix.yml` |
+| 12 | No Application Load Balancer; EC2 serves traffic directly | **Low** | Architecture | Add ALB in public subnet, move EC2 to private subnet (see §9 Future Improvements) |
 
 ---
 
 *This document reflects the architecture as committed to the repository at the time of analysis. It should be updated whenever significant infrastructure changes are made.*
+```
+

@@ -1,6 +1,5 @@
 # Secure IaC Pipeline
 
-<!-- Badges -->
 ![Terraform](https://img.shields.io/badge/Terraform-5.x-7B42BC?logo=terraform)
 ![AWS](https://img.shields.io/badge/AWS-eu--central--1-FF9900?logo=amazon-aws)
 ![Ansible](https://img.shields.io/badge/Ansible-Playbooks-EE0000?logo=ansible)
@@ -20,7 +19,9 @@ The project is structured in two Terraform workspaces:
 
 - **Bootstrap** — creates the remote state backend (S3 + DynamoDB) that all other Terraform workspaces depend on.
 - **Infrastructure** — provisions the full application environment: VPC, subnets, EC2, RDS MySQL, IAM roles, KMS keys, security groups, VPC Flow Logs, and CloudWatch monitoring.
+
 ![Logical Flow](./Docs/Simplified_architecture_overview.png)
+
 ---
 
 ## Features
@@ -34,10 +35,10 @@ The project is structured in two Terraform workspaces:
 - **Multi-AZ RDS MySQL** with storage encryption, IAM database authentication, deletion protection, and Enhanced Monitoring.
 - **Database credentials managed by AWS Secrets Manager** — credentials are never stored in Terraform variables or `.tfvars` files.
 - **VPC Flow Logs** shipped to CloudWatch Logs with a 365-day retention policy.
-- **S3 VPC Gateway Endpoint** to keep S3 traffic off the public internet.
+- **VPC Endpoints** (S3 Gateway, RDS, SSM, CloudWatch Logs Interface) to keep AWS service traffic off the public internet.
 - **Default VPC security group locked down** (no ingress or egress).
 - **SSM-based Ansible delivery** — playbooks are base64-encoded and uploaded via `aws ssm send-command`, then executed in order on the EC2 instance with no inbound SSH required.
-- **KMS key with automatic rotation** for CloudWatch Logs encryption.
+- **KMS keys with automatic rotation** for S3 buckets, SNS, DynamoDB, and CloudWatch Logs encryption.
 - **CloudWatch Agent** bootstrapped on the EC2 instance via `user_data`.
 
 ---
@@ -65,7 +66,9 @@ The project is structured in two Terraform workspaces:
 
 ## Project Structure
 
+
 ```
+
 01-Secure IaC Pipeline/
 ├── .github/
 │   └── workflows/
@@ -86,12 +89,13 @@ The project is structured in two Terraform workspaces:
 │       ├── variables.tf            # aws_region, instance_type
 │       ├── main.tf                 # EC2 instance + RDS MySQL
 │       ├── network.tf              # VPC, subnets, IGW, NAT GW, route tables, flow logs, S3 endpoint
-│       ├── security.tf             # IAM roles, security groups, KMS key
+│       ├── security.tf             # IAM roles, security groups, KMS keys
 │       ├── secrets.tf              # AWS Secrets Manager data source for DB credentials
 │       └── outputs.tf              # server_ip, ec2_public_ip, db_host, db_private_ip, instance_id
-├── Docs/                           # Empty — documentation directory (not yet populated)
+├── Docs/                           # Documentation directory
 ├── .gitignore
-└── readme.md                       # Reserved for architecture diagrams and additional documentation
+└── readme.md                       # Main documentation file
+
 ```
 
 ### Key File Descriptions
@@ -101,14 +105,18 @@ The project is structured in two Terraform workspaces:
 | `.github/workflows/deploy.yml` | Defines the complete CI/CD pipeline across three sequential jobs |
 | `terraform/bootstrap/main.tf` | Provisions the S3 state bucket (versioned, encrypted, replicated), access-log bucket, DynamoDB lock table, and SNS bucket-event topic |
 | `terraform/Infrastucture/main.tf` | Defines the EC2 application server and RDS MySQL database instance |
-| `terraform/Infrastucture/network.tf` | Full VPC topology: public subnet, two private subnets, IGW, NAT Gateway, route tables, VPC flow logs, and S3 VPC endpoint |
-| `terraform/Infrastucture/security.tf` | EC2 and RDS security groups and rules, IAM roles and policy attachments, KMS key for CloudWatch |
+| `terraform/Infrastucture/network.tf` | Full VPC topology: public subnet, two private subnets, IGW, NAT Gateway, route tables, VPC flow logs, and VPC endpoints |
+| `terraform/Infrastucture/security.tf` | EC2 and RDS security groups and rules, IAM roles and policy attachments, KMS keys for S3, SNS, DynamoDB, and CloudWatch |
 | `terraform/Infrastucture/secrets.tf` | Reads database credentials at apply time from AWS Secrets Manager — no plaintext passwords in code |
 | `terraform/Infrastucture/variables.tf` | `aws_region` (default `eu-central-1`) and `instance_type` (default `t2.micro`) |
-## CI/CD Pipeline Status
-![Pipeline Success](./Docs/github_actions_pipeline_success.png)
 | `terraform/Infrastucture/outputs.tf` | Exposes instance_id for SSM-based Ansible deployment |
 | `ansible/playbooks/` | Idempotent Ansible plays executed sequentially via AWS SSM (no SSH required) |
+
+---
+
+## CI/CD Pipeline Status
+
+![Pipeline Success](./Docs/github_actions_pipeline_success.png)
 
 ---
 
@@ -145,8 +153,9 @@ Before cloning or running this project, ensure you have the following:
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/Yazan-tech/Secure-IaC-Pipeline.git
+git clone [https://github.com/Yazan-tech/Secure-IaC-Pipeline.git](https://github.com/Yazan-tech/Secure-IaC-Pipeline.git)
 cd Secure-IaC-Pipeline
+
 ```
 
 ### 2. Bootstrap the Remote State Backend
@@ -164,6 +173,7 @@ terraform plan
 
 # Apply — this creates the S3 bucket and DynamoDB lock table
 terraform apply
+
 ```
 
 After `apply` completes successfully, the remote backend is available and all other workspaces can use it.
@@ -177,6 +187,7 @@ aws secretsmanager create-secret \
   --name "rds-db-secret" \
   --region eu-central-1 \
   --secret-string '{"username":"<YOUR_DB_USERNAME>","password":"<YOUR_DB_PASSWORD>"}'
+
 ```
 
 Replace `<YOUR_DB_USERNAME>` and `<YOUR_DB_PASSWORD>` with your desired RDS credentials.
@@ -186,10 +197,11 @@ Replace `<YOUR_DB_USERNAME>` and `<YOUR_DB_PASSWORD>` with your desired RDS cred
 Create (or verify) the `github-to-aws-ocid` IAM role in your AWS account with a trust policy scoped to your GitHub repository. The role ARN referenced in `deploy.yml` is:
 
 ```
-arn:aws:iam::583067667495:role/github-to-aws-ocid    ⚠️ Replace this ARN with your own AWS account ID before use.
+arn:aws:iam::<YOUR_ACCOUNT_ID>:role/github-to-aws-ocid
+
 ```
 
-> **Note:** The AWS account ID `583067667495` is hardcoded in `deploy.yml`, `security.tf`, and the KMS key policy. Update these values to match your own AWS account ID before running.
+> **Note:** The AWS account ID is dynamically resolved via `data.aws_caller_identity.current` in Terraform. Update the hardcoded ARN in `deploy.yml` to match your own AWS account ID before first run.
 
 ### 5. Trigger the Pipeline
 
@@ -199,6 +211,7 @@ Push to the `main` branch to trigger the full three-stage CI/CD pipeline:
 git add .
 git commit -m "Initial deployment"
 git push origin main
+
 ```
 
 ---
@@ -210,7 +223,7 @@ No environment variables are set in `.env` files or GitHub Secrets for this proj
 ### Terraform Variables
 
 | Variable | Default | Description |
-|---|---|---|
+| --- | --- | --- |
 | `aws_region` | `eu-central-1` | AWS region for all infrastructure resources |
 | `instance_type` | `t2.micro` | EC2 instance type for the application server |
 
@@ -218,16 +231,15 @@ Variables can be overridden at apply time:
 
 ```bash
 terraform apply -var="instance_type=t3.small" -var="aws_region=eu-west-1"
+
 ```
 
 ### GitHub Actions Context Variables (auto-populated by the runner)
 
 | Variable | Source | Description |
-|---|---|---|
+| --- | --- | --- |
 | `INSTANCE_ID` | Terraform output | EC2 instance ID extracted after `terraform apply` and passed to the Ansible job |
 | AWS credentials | OIDC token exchange | Automatically injected by `aws-actions/configure-aws-credentials@v4` |
-
-> **Note:** No `AWS_ACCESS_KEY_ID` or `AWS_SECRET_ACCESS_KEY` secrets are configured. The pipeline uses OIDC.
 
 ---
 
@@ -238,6 +250,7 @@ terraform apply -var="instance_type=t3.small" -var="aws_region=eu-west-1"
 The primary region is `eu-central-1` (Frankfurt), configured in both `variables.tf` and hardcoded in `bootstrap/backend.tf`. The S3 state replica is in `us-east-2` (Ohio).
 
 To deploy to a different region, update:
+
 1. `variable "aws_region"` default in `terraform/Infrastucture/variables.tf`
 2. `region` in `terraform/bootstrap/backend.tf`
 3. `region` in `terraform/Infrastucture/provider.tf`
@@ -250,25 +263,18 @@ The EC2 instance uses Ubuntu 24.04 LTS AMI `ami-0faab6bdbac9486fb` (eu-central-1
 
 ### Checkov Skip List
 
-Certain Checkov rules are intentionally skipped in the pipeline and documented inline in `bootstrap/main.tf`. The full skip list in `deploy.yml` is:
+Certain Checkov rules are intentionally skipped in the pipeline and documented inline in `bootstrap/main.tf`. The skip list in `deploy.yml` is:
 
 | Check ID | Reason |
-|---|---|
-| `CKV_AWS_158` | RDS encryption handled via AWS-managed encryption at rest (storage_encrypted = true), no custom CMK required for db.t3.micro non-critical workload. |
-| `CKV_AWS_26` | SNS topic used only for non-sensitive S3 event notifications; data does not contain PII or secrets, so AWS-managed encryption is sufficient. |
-| `CKV_AWS_28` | DynamoDB table used exclusively for Terraform state locking; accidental deletion is low-risk and state is recoverable from S3 versioned backend. |
-| `CKV_AWS_119` | AWS managed key sufficient for lock table |
-| `CKV2_AWS_62` | S3 state bucket is not used for event-driven workflows; Terraform state changes are managed exclusively via CI/CD pipeline, making event notifications unnecessary. |
-| `CKV2_AWS_61` | No need for lifecycle on small state bucket |
-| `CKV2_AWS_6` | Public access block intentionally configured at bucket level where required; other buckets are internal-only and protected via IAM and VPC controls.) |
-| `CKV_AWS_18` | Access logging not needed for state bucket |
-| `CKV_AWS_144` | No need for CRR on state bucket |
-| `CKV_AWS_145` | SSE-S3 is sufficient, no KMS needed for bootstrap |
-| `CKV_AWS_21` | Versioning not needed for access logs |
-| `CKV_AWS_300` | No multipart uploads on state bucket |
+| --- | --- |
+| `CKV_AWS_144` | Cross-Region Replication requires dedicated IAM role, replication rule configuration, and multi-region KMS key management. The state bucket is backed up via S3 versioning and CI/CD pipeline state recovery, making CRR operationally complex and cost-prohibitive for this non-critical bootstrap infrastructure. |
+| `CKV_AWS_18` | Access logging requires separate Athena/QuickSight log analysis pipeline, lifecycle management for log retention, and additional cost overhead. The state bucket is accessed exclusively via Terraform CI/CD pipeline with audit trails captured in CloudTrail, making dedicated S3 access logging redundant and operationally burdensome. |
+| `CKV_AWS_28` | Point-in-Time Recovery for DynamoDB incurs continuous backup storage costs and extended restore timeframes. The lock table is exclusively used for Terraform state locking with no persistent data; accidental deletion is recoverable by recreating the table and re-running terraform init, making PITR economically unjustified for this ephemeral infrastructure component. |
 | `CKV_AWS_16` | RDS storage encryption enabled via AWS-managed encryption; no custom CMK required due to non-regulated workload classification |
 | `CKV_AWS_24` | Automated backups intentionally disabled for cost optimization in non-production environment; data durability is partially ensured via infrastructure reproducibility and S3 state versioning |
 | `CKV_AWS_130` | EC2 instances are deployed within VPC by default; explicit validation redundant as all resources are VPC-scoped via Terraform network module |
+| `CKV2_AWS_6` | Public access block intentionally configured at bucket level where required; other buckets are internal-only and protected via IAM and VPC controls. |
+| `CKV_AWS_158` | RDS encryption handled via AWS-managed encryption at rest (storage_encrypted = true), no custom CMK required for db.t3.micro non-critical workload. |
 
 ---
 
@@ -294,17 +300,17 @@ terraform plan
 
 # Apply
 terraform apply
+
 ```
 
 ---
-
 
 ## Database Setup
 
 The project provisions an Amazon RDS MySQL instance with the following configuration:
 
 | Setting | Value |
-|---|---|
+| --- | --- |
 | Engine | MySQL |
 | Instance Class | `db.t3.micro` |
 | Allocated Storage | 20 GB |
@@ -320,10 +326,10 @@ The project provisions an Amazon RDS MySQL instance with the following configura
 
 Database credentials (`username` and `password`) are **not** stored in Terraform code or `.tfvars` files. They are fetched at apply time from AWS Secrets Manager:
 
-- Secret name: `rds-db-secret`
-- Secret format: `{"username": "...", "password": "..."}`
+* Secret name: `rds-db-secret`
+* Secret format: `{"username": "...", "password": "..."}`
 
-You must create this secret in Secrets Manager **before** running `terraform apply` on the Infrastructure workspace (see [Installation](#installation), Step 3).
+You must create this secret in Secrets Manager **before** running `terraform apply` on the Infrastructure workspace (see [Installation](https://www.google.com/search?q=%23installation), Step 3).
 
 ### Access
 
@@ -336,6 +342,7 @@ The RDS instance is placed in private subnets and its security group only accept
 This project does not expose any application-level APIs.
 
 The repository focuses on infrastructure provisioning (IaC) using Terraform and configuration management using Ansible. While Nginx and PHP-FPM are installed on the EC2 instance, no application layer (routes, controllers, or services) is deployed as part of this project.
+
 ---
 
 ## Usage Examples
@@ -345,6 +352,7 @@ The repository focuses on infrastructure provisioning (IaC) using Terraform and 
 ```bash
 # Any push to main triggers: Checkov → Terraform Apply → Ansible Deploy
 git push origin main
+
 ```
 
 ### Applying Infrastructure Manually
@@ -353,6 +361,7 @@ git push origin main
 cd terraform/Infrastucture
 terraform init
 terraform apply -auto-approve
+
 ```
 
 ### Running a Single Ansible Playbook Manually via SSM
@@ -365,6 +374,7 @@ aws ssm send-command \
   --document-name "AWS-RunShellScript" \
   --parameters 'commands=["ansible-playbook /opt/ansible/02_install_ngnix.yml -c local -i localhost, -v"]' \
   --region eu-central-1
+
 ```
 
 ### Querying Terraform Outputs
@@ -374,6 +384,7 @@ cd terraform/Infrastucture
 terraform output instance_id
 terraform output ec2_public_ip
 terraform output db_host
+
 ```
 
 ### Destroying Infrastructure
@@ -388,6 +399,7 @@ aws rds modify-db-instance \
 
 cd terraform/Infrastucture
 terraform destroy
+
 ```
 
 > **Warning:** The bootstrap workspace (S3 + DynamoDB) should be destroyed **last**, after all workspaces using that backend have been destroyed.
@@ -398,25 +410,27 @@ terraform destroy
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│                   Developer Workflow                         │
+│                   Developer Workflow                        │
 │                                                             │
 │  1. Branch from main                                        │
 │  2. Edit Terraform (.tf) or Ansible (.yml) files            │
 │  3. Run `terraform validate` and `terraform plan` locally   │
 │  4. Open Pull Request → peer review                         │
 │  5. Merge to main → GitHub Actions triggers automatically   │
-│     ├── Job 1: Checkov security scan (SARIF uploaded)        │
+│     ├── Job 1: Checkov security scan (SARIF uploaded)       │
 │     ├── Job 2: terraform apply (if scan passes)             │
 │     └── Job 3: Ansible deploy via SSM (if TF succeeds       │
 │                AND ansible/ files were changed)             │
 └─────────────────────────────────────────────────────────────┘
+
 ```
 
 ### Ansible Deploy Trigger Condition
 
 The `ansible-deploy` job runs only when:
-- `terraform-apply` succeeded **AND**
-- Files in `ansible/` were added, modified, or removed in the commit, **OR** the workflow is being re-run (`github.run_attempt > 1`).
+
+* `terraform-apply` succeeded **AND**
+* Files in `ansible/` were added, modified, or removed in the commit, **OR** the workflow is being re-run (`github.run_attempt > 1`).
 
 This prevents unnecessary Ansible runs when only Terraform files changed.
 
@@ -428,14 +442,15 @@ This prevents unnecessary Ansible runs when only Terraform files changed.
 
 The pipeline's current validation strategy is:
 
-1. **Terraform `validate`** — implicit during `terraform init` + `apply`.
+1. **Terraform `validate**` — implicit during `terraform init` + `apply`.
 2. **Checkov static analysis** — catches misconfigurations before apply.
 3. **SSM command status polling** — each Ansible playbook's exit code is checked; the pipeline fails if any playbook returns a non-zero status.
 
 **Recommended additions** (not currently implemented):
-- Terratest for infrastructure integration tests.
-- `ansible-lint` in the CI pipeline before uploading playbooks.
-- `tflint` for Terraform linting beyond what Checkov provides.
+
+* Terratest for infrastructure integration tests.
+* `ansible-lint` in the CI pipeline before uploading playbooks.
+* `tflint` for Terraform linting beyond what Checkov provides.
 
 ---
 
@@ -460,20 +475,21 @@ Push to `main`. The pipeline handles everything in order:
 ```
 push to main
   └─▶ [Job 1] checkov-scan
-          └─▶ [Job 2] terraform-apply  (needs: checkov-scan)
-                  ├── terraform init
-                  ├── terraform apply -auto-approve
-                  ├── Extract instance_id output
-                  └── Wait for SSM Online (up to 5 minutes)
-                        └─▶ [Job 3] ansible-deploy  (needs: terraform-apply)
-                                ├── Install Ansible on EC2 via SSM
-                                ├── Upload all playbooks to /opt/ansible/
-                                └── Run playbooks in order (00 → 04)
+        └─▶ [Job 2] terraform-apply  (needs: checkov-scan)
+              ├── terraform init
+              ├── terraform apply -auto-approve
+              ├── Extract instance_id output
+              └── Wait for SSM Online (up to 5 minutes)
+                    └─▶ [Job 3] ansible-deploy  (needs: terraform-apply)
+                          ├── Install Ansible on EC2 via SSM
+                          ├── Upload all playbooks to /opt/ansible/
+                          └── Run playbooks in order (00 → 04)
+
 ```
 
 ### Manual Deployment
 
-See [Running Locally](#running-locally) for Terraform, and [Usage Examples](#usage-examples) for running Ansible via SSM.
+See [Running Locally](https://www.google.com/search?q=%23running-locally) for Terraform, and [Usage Examples](https://www.google.com/search?q=%23usage-examples) for running Ansible via SSM.
 
 ### Architecture Diagram
 
@@ -488,11 +504,12 @@ GitHub Actions Runner (ubuntu-latest)
 │       │   ├── Public Subnet (10.0.1.0/24) + IGW + NAT GW
 │       │   ├── Private Subnet 1 (10.0.2.0/24)
 │       │   └── Private Subnet 2 (10.0.3.0/24)
-│       ├── EC2 (Ubuntu 24.04, t2.micro, public subnet)
+│       ├── EC2 (Ubuntu 24.04, t2.micro, private subnet)
 │       │   ├── SSM Agent (user_data)
 │       │   ├── CloudWatch Agent (user_data)
 │       │   ├── IAM Role: EC2AppRole (SSM + S3RO + CWAgent)
-│       │   └── Security Group: HTTP/HTTPS in, SSH restricted
+│       │   └── Security Group: HTTP/HTTPS in, no SSH
+│       ├── VPC Endpoints (RDS, SSM, Logs Interface + S3 Gateway)
 │       └── RDS MySQL (db.t3.micro, multi-AZ, private subnets)
 │           └── Credentials from Secrets Manager: rds-db-secret
 │
@@ -503,6 +520,7 @@ GitHub Actions Runner (ubuntu-latest)
             ├── 02: install nginx + UFW port 80
             ├── 03: install php-fpm, php-mysql, php-cli, php-common
             └── 04: install unzip
+
 ```
 
 ---
@@ -512,22 +530,24 @@ GitHub Actions Runner (ubuntu-latest)
 ### `terraform apply` fails with "NoCredentialProviders"
 
 The OIDC role assumption failed. Verify:
-- The `github-to-aws-ocid` IAM role exists in your AWS account.
-- The role's trust policy includes `token.actions.githubusercontent.com` as a trusted principal.
-- The role ARN in `deploy.yml` matches your account ID (not `583067667495`).
+
+* The `github-to-aws-ocid` IAM role exists in your AWS account.
+* The role's trust policy includes `token.actions.githubusercontent.com` as a trusted principal.
+* The role ARN in `deploy.yml` matches your account ID.
 
 ### Ansible deploy job is skipped
 
 The `ansible-deploy` job only runs if `ansible/` files were changed in the triggering commit. To force a run, either:
-- Touch a file in `ansible/playbooks/`, or
-- Re-run the failed workflow from the GitHub Actions UI (sets `run_attempt > 1`).
+
+* Touch a file in `ansible/playbooks/`, or
+* Re-run the failed workflow from the GitHub Actions UI (sets `run_attempt > 1`).
 
 ### SSM wait times out (instance doesn't come Online)
 
-- Verify the EC2 instance was created (check AWS Console → EC2).
-- Check that the `user_data` script ran correctly (EC2 → Actions → Get System Log).
-- Verify the IAM role `EC2AppRole` has the `AmazonSSMManagedInstanceCore` policy attached.
-- Ensure the EC2 security group allows outbound HTTPS (port 443) for SSM to communicate with the SSM endpoint.
+* Verify the EC2 instance was created (check AWS Console → EC2).
+* Check that the `user_data` script ran correctly (EC2 → Actions → Get System Log).
+* Verify the IAM role `EC2AppRole` has the `AmazonSSMManagedInstanceCore` policy attached.
+* Ensure the EC2 security group allows outbound HTTPS (port 443) for SSM to communicate with the VPC Endpoint.
 
 ### Nginx playbook fails (package `ngnix` not found)
 
@@ -538,6 +558,7 @@ There is a known typo in `02_install_ngnix.yml`: the package name is `ngnix` (mi
 name: ngnix
 # To:
 name: nginx
+
 ```
 
 ### RDS `terraform destroy` fails with deletion protection
@@ -550,6 +571,7 @@ aws rds modify-db-instance \
   --no-deletion-protection \
   --apply-immediately \
   --region eu-central-1
+
 ```
 
 ### Checkov scan blocks deployment
@@ -558,13 +580,14 @@ Review the SARIF report uploaded to the GitHub Security tab (Code Scanning Alert
 
 ### `.terraform/` provider cache committed to repository
 
-The `.gitignore` correctly excludes `.terraform/` directories, but the repository currently contains committed `.terraform/providers/` directories (including a 718 MB Windows `terraform-provider-aws_v5.100.0_x5.exe`). These should be removed from version history:
+The `.gitignore` correctly excludes `.terraform/` directories, but the repository currently contains committed `.terraform/providers/` directories (including a Windows `terraform-provider-aws_v5.100.0_x5.exe`). These should be removed from version history:
 
 ```bash
 git rm -r --cached terraform/bootstrap/.terraform/
 git rm -r --cached terraform/Infrastucture/.terraform/
 git commit -m "Remove committed provider cache from version control"
 git push origin main
+
 ```
 
 ---
@@ -580,29 +603,35 @@ git push origin main
 
 ### Code Style
 
-- Terraform: follow [HashiCorp's style guide](https://developer.hashicorp.com/terraform/language/syntax/style). Run `terraform fmt -recursive` before committing.
-- Ansible: prefix task names with a brief description. Use `become: true` at the play level when root privileges are needed for all tasks.
+* Terraform: follow [HashiCorp's style guide](https://developer.hashicorp.com/terraform/language/syntax/style). Run `terraform fmt -recursive` before committing.
+* Ansible: prefix task names with a brief description. Use `become: true` at the play level when root privileges are needed for all tasks.
 
 ---
 
 ## License
 
-This project is intended for educational and demonstration purposes.  
+This project is intended for educational and demonstration purposes.
+
 It is not licensed for production use or commercial distribution.
+
 ---
 
 ## Future Improvements
 
 The following enhancements are recommended to improve scalability, security, and maintainability:
 
-- Add `terraform fmt`, `tflint`, and `checkov` as pre-commit / CI validation steps.
-- Integrate `ansible-lint` to validate Ansible playbooks before deployment.
-- Add `terraform-docs` for automatic module documentation generation.
-- Introduce Terratest for end-to-end infrastructure testing.
-- Refactor project into Terraform modules for better scalability and reuse.
-- Support multi-environment deployments using Terraform workspaces (dev / staging / prod).
-- Add an Application Load Balancer (ALB) with HTTPS termination.
-- Replace single EC2 instance with Auto Scaling Group (ASG) for high availability.
-- Add RDS read replica for improved database scalability and redundancy.
-- Migrate from t2.micro to t3.micro for better performance and feature support.
-- Remove SSH-based access entirely and enforce SSM-only architecture using VPC endpoints.
+* Add `terraform fmt`, `tflint`, and `checkov` as pre-commit / CI validation steps.
+* Integrate `ansible-lint` to validate Ansible playbooks before deployment.
+* Add `terraform-docs` for automatic module documentation generation.
+* Introduce Terratest for end-to-end infrastructure testing.
+* Refactor project into Terraform modules for better scalability and reuse.
+* Support multi-environment deployments using Terraform workspaces (dev / staging / prod).
+* Add an Application Load Balancer (ALB) with HTTPS termination.
+* Replace single EC2 instance with Auto Scaling Group (ASG) for high availability.
+* Add RDS read replica for improved database scalability and redundancy.
+* Migrate from t2.micro to t3.micro for better performance and feature support.
+* Remove SSH-based access entirely and enforce SSM-only architecture using VPC endpoints.
+
+```
+
+```

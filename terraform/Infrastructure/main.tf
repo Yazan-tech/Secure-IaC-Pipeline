@@ -25,7 +25,7 @@ resource "aws_instance" "app" {
 
   # ✅ SSM Agent + Ansible dependencies
   user_data = <<-EOF
-   #!/bin/bash
+  #!/bin/bash
   set -e
   
   # SSM Agent
@@ -64,7 +64,7 @@ resource "aws_db_instance" "db" {
   username               = local.db_secret.username
   password               = local.db_secret.password
   skip_final_snapshot    = true
-
+  publicly_accessible                 = false
   auto_minor_version_upgrade          = true
   monitoring_interval                 = 60
   monitoring_role_arn                 = aws_iam_role.rds_monitoring.arn
